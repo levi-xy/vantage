@@ -2,6 +2,7 @@
 server_commit, /setup/status doesn't, GET /about needs a login and never leaks an address
 or error text; VANTAGE_RELEASE wins over the baked build version when it is a version."""
 
+import dataclasses
 import logging
 from collections.abc import Callable, Iterator
 
@@ -70,11 +71,31 @@ def test_about_shape(app_client: TestClient) -> None:
         "schema_version",
         "prometheus_version",
         "started_at",
+        "prometheus_mode",
+        "prometheus_retention",
     }
     assert body["backend_version"] == version.current().release
     assert body["prometheus_version"] == "2.55.1"
     assert isinstance(body["schema_version"], str) and body["schema_version"]
     assert body["started_at"]
+    # The test app runs with the default URL: the bundled Prometheus and its retention.
+    assert body["prometheus_mode"] == "bundled"
+    assert body["prometheus_retention"] == "30d"
+
+
+def test_about_with_your_own_prometheus_reports_no_retention(app_client: TestClient) -> None:
+    """Lite install: the user's Prometheus keeps the history, so Vantage claims no
+    retention (the UI says it is managed by your Prometheus)."""
+    app_client.app.state.prometheus = _prometheus(_buildinfo)  # type: ignore[attr-defined]
+    settings = app_client.app.state.settings  # type: ignore[attr-defined]
+    app_client.app.state.settings = dataclasses.replace(  # type: ignore[attr-defined]
+        settings, prometheus_mode="external", prometheus_url=PROM_URL
+    )
+    do_setup(app_client)
+    body = app_client.get("/api/v1/about").json()
+    assert body["prometheus_mode"] == "external"
+    assert body["prometheus_retention"] is None
+    assert "prometheus.internal.example" not in app_client.get("/api/v1/about").text
 
 
 def test_about_prometheus_failure_is_null_and_leaks_nothing(app_client: TestClient) -> None:

@@ -20,7 +20,9 @@ DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
 
 
 # The setup.sh bundle's file and the standalone (Portainer, Dockge) one.
-@pytest.fixture(scope="module", params=["docker-compose.yml", "compose.standalone.yml"])
+@pytest.fixture(
+    scope="module", params=["docker-compose.yml", "compose.standalone.yml", "compose.lite.yml"]
+)
 def compose(request: pytest.FixtureRequest) -> dict[str, Any]:
     with (DEPLOY / request.param).open(encoding="utf-8") as f:
         data: dict[str, Any] = yaml.safe_load(f)
@@ -76,6 +78,8 @@ def test_trusted_proxies_default_is_exactly_the_frontend(compose: dict[str, Any]
 
 
 def test_prometheus_history_is_capped_by_time_and_size(compose: dict[str, Any]) -> None:
+    if "prometheus" not in compose["services"]:
+        pytest.skip("the lite install has no bundled Prometheus (tests/test_lite_compose.py)")
     command = compose["services"]["prometheus"]["command"]
     assert "--storage.tsdb.retention.time=${VANTAGE_PROMETHEUS_RETENTION:-30d}" in command
     assert "--storage.tsdb.retention.size=${VANTAGE_PROMETHEUS_RETENTION_SIZE:-10GB}" in command

@@ -1,0 +1,113 @@
+# Vantage "lite": the standalone stack without its own Prometheus, for when you already
+# run one. Your Prometheus scrapes Vantage over HTTPS (https://<server-address>:8443/sd/targets
+# and /metrics, both behind the Prometheus token) and Vantage queries it at
+# VANTAGE_PROMETHEUS_URL, which you must set. On first start, `init` creates the master
+# key, the Prometheus token and a self-signed HTTPS certificate in volumes; it never
+# replaces existing ones. Set VANTAGE_TLS_NAMES to the server's address before the first
+# start, so your Prometheus can verify the certificate. Scrape config, token and
+# certificate: https://github.com/levi-xy/vantage/blob/main/docs/OPERATIONS.md#bring-your-own-prometheus
+
+x-hardening: &hardening
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  restart: unless-stopped
+
+services:
+  init:
+    <<: *hardening
+    image: ghcr.io/levi-xy/vantage-backend:0.1.1
+    command: ["python", "-m", "app.cli", "standalone-init", "--no-prometheus-config"]
+    # Root with only the two capabilities needed to give each file its owner and mode.
+    user: "0:0"
+    cap_add: [CHOWN, FOWNER]
+    network_mode: none
+    restart: "no"
+    environment:
+      # Extra names/addresses for the certificate, comma-separated (e.g. 192.0.2.10).
+      VANTAGE_TLS_NAMES: ${VANTAGE_TLS_NAMES:-}
+      VANTAGE_FORCE_NEW_KEY: ${VANTAGE_FORCE_NEW_KEY:-false}
+      VANTAGE_DATABASE_URL: ${VANTAGE_DATABASE_URL:-sqlite:////data/vantage.db}
+    volumes:
+      - master-key:/vantage-init/key
+      - prometheus-token:/vantage-init/token
+      - tls:/vantage-init/tls
+      - backend-data:/data:ro
+    tmpfs: [/tmp]
+
+  backend:
+    <<: *hardening
+    image: ghcr.io/levi-xy/vantage-backend:0.1.1
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    stop_grace_period: 20s
+    environment:
+      # The release these images are, shown in the UI. Change it with the image tags.
+      VANTAGE_RELEASE: "0.1.1"
+      VANTAGE_DATABASE_URL: ${VANTAGE_DATABASE_URL:-sqlite:////data/vantage.db}
+      VANTAGE_MASTER_KEY_FILE: /run/vantage/key/master_key
+      VANTAGE_PROMETHEUS_TOKEN_FILE: /run/secrets/prometheus_token
+      VANTAGE_COOKIE_SECURE: ${VANTAGE_COOKIE_SECURE:-true}
+      VANTAGE_SESSION_MAX_HOURS: ${VANTAGE_SESSION_MAX_HOURS:-12}
+      VANTAGE_SESSION_IDLE_MINUTES: ${VANTAGE_SESSION_IDLE_MINUTES:-120}
+      VANTAGE_DOWN_AFTER_FAILED_CYCLES: ${VANTAGE_DOWN_AFTER_FAILED_CYCLES:-3}
+      VANTAGE_LOG_LEVEL: ${VANTAGE_LOG_LEVEL:-INFO}
+      # Your Prometheus, as Vantage's backend container reaches it: the server's LAN
+      # address, not localhost (e.g. http://192.0.2.10:9090). Required.
+      VANTAGE_PROMETHEUS_URL: ${VANTAGE_PROMETHEUS_URL:?set VANTAGE_PROMETHEUS_URL to your Prometheus, e.g. http://192.0.2.10:9090}
+      # Queries match this install's vantage_install label exactly.
+      VANTAGE_PROMETHEUS_MODE: external
+      # Only the bundled nginx (frontend, fixed address below) may name the client.
+      VANTAGE_TRUSTED_PROXIES: ${VANTAGE_TRUSTED_PROXIES:-192.168.255.242/32}
+      VANTAGE_PUBLIC_HOSTS: ${VANTAGE_PUBLIC_HOSTS:-}
+    volumes:
+      - backend-data:/data
+      - master-key:/run/vantage/key:ro
+      - prometheus-token:/run/secrets:ro
+    tmpfs: [/tmp]
+    # ICMP ping without NET_RAW; this container only. 0-65535 so it also works in an
+    # unprivileged LXC; covers the backend's group (10001).
+    sysctls:
+      net.ipv4.ping_group_range: "0 65535"
+
+  frontend:
+    <<: *hardening
+    image: ghcr.io/levi-xy/vantage-frontend:0.1.1
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      backend:
+        condition: service_started
+    ports:
+      - "${VANTAGE_BIND_ADDRESS:-0.0.0.0}:${VANTAGE_HTTPS_PORT:-8443}:8443"
+    environment:
+      VANTAGE_HTTPS: ${VANTAGE_HTTPS:-true}
+      VANTAGE_HSTS: ${VANTAGE_HSTS:-false}
+      # Forward exactly /sd/targets and /metrics to the backend for your Prometheus (the
+      # backend still demands the token). No other backend path is exposed.
+      VANTAGE_PROMETHEUS_ENDPOINTS: "true"
+    volumes:
+      - tls:/run/secrets:ro
+    tmpfs: [/tmp]
+    networks:
+      default:
+        # Fixed so the backend can trust exactly this container (VANTAGE_TRUSTED_PROXIES).
+        ipv4_address: 192.168.255.242
+
+# Fixed subnet: the frontend's address is outside ip_range, so no other container can
+# take it. If it clashes with your LAN, change subnet, ip_range, gateway, the frontend's
+# ipv4_address and VANTAGE_TRUSTED_PROXIES together, then take the stack down and up.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 192.168.255.240/28
+          ip_range: 192.168.255.248/29
+          gateway: 192.168.255.241
+
+volumes:
+  master-key:
+  prometheus-token:
+  tls:
+  backend-data:

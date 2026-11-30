@@ -210,3 +210,31 @@ def test_cli_runs_it_without_settings_or_a_key(monkeypatch: pytest.MonkeyPatch) 
     code = main(["standalone-init"], console=Console(stdout=io.StringIO(), stderr=err))
     assert code == 1  # /vantage-init isn't mounted here
     assert "is not mounted" in err.getvalue()
+
+
+def test_lite_leaves_out_the_prometheus_config(tmp_path: Path) -> None:
+    """deploy/compose.lite.yml mounts no Prometheus volume: init must neither need it nor
+    write there, and still makes the key, token and certificate."""
+    for name in ("key", "token", "tls"):
+        (tmp_path / "init" / name).mkdir(parents=True)
+    (tmp_path / "data").mkdir()
+    layout = si.Layout(root=tmp_path / "init", data=tmp_path / "data")
+    lines: list[str] = []
+    si.run(lines.append, layout=layout, env={}, as_root=False, prometheus_config=False)
+    for f in (layout.master_key, layout.token, layout.tls_cert, layout.tls_key):
+        assert f.path.is_file(), f.label
+    assert not layout.prometheus_yml.path.parent.exists()
+    assert not any("prometheus.yml" in line for line in lines)
+
+
+def test_cli_passes_the_lite_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_run(out: object, **kw: object) -> None:
+        seen.update(kw)
+
+    monkeypatch.setattr(si, "run", fake_run)
+    assert main(["standalone-init", "--no-prometheus-config"], console=Console()) == 0
+    assert seen == {"prometheus_config": False}
+    assert main(["standalone-init"], console=Console()) == 0
+    assert seen == {"prometheus_config": True}

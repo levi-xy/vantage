@@ -14,7 +14,9 @@ read:
   gid 65534, mode 0440.
 * ``tls/tls_cert`` and ``tls/tls_key``: a self-signed certificate for the frontend; the
   key uid 101, mode 0400, the certificate 0644.
-* ``prometheus/prometheus.yml``: the fixed bootstrap config (Contract 4), 0644.
+* ``prometheus/prometheus.yml``: the fixed bootstrap config (Contract 4), 0644. Not
+  with ``--no-prometheus-config`` (``deploy/compose.lite.yml``: the user runs their own
+  Prometheus, so there is no bundled one to configure and no volume for it).
 
 Owners and modes are the ones setup.sh gives the same files when it runs as root.
 
@@ -272,19 +274,17 @@ def run(
     layout: Layout | None = None,
     env: Mapping[str, str] | None = None,
     as_root: bool | None = None,
+    prometheus_config: bool = True,
 ) -> None:
     """Create what's missing and fix owners and modes. Raises ``InitError`` before writing
-    anything when a precondition fails."""
+    anything when a precondition fails. ``prometheus_config=False`` (the lite install)
+    leaves prometheus.yml out: its volume isn't expected and nothing is written there."""
     layout = layout or Layout()
     env = os.environ if env is None else env
     as_root = os.geteuid() == 0 if as_root is None else as_root
-    files = [
-        layout.master_key,
-        layout.token,
-        layout.tls_cert,
-        layout.tls_key,
-        layout.prometheus_yml,
-    ]
+    files = [layout.master_key, layout.token, layout.tls_cert, layout.tls_key]
+    if prometheus_config:
+        files.append(layout.prometheus_yml)
     for f in files:
         if not f.path.parent.is_dir():
             raise InitError(f"{f.path.parent} is not mounted")
@@ -325,16 +325,12 @@ def run(
         # The key first: a crash between the two leaves only the key, which the next
         # start reports instead of serving a certificate without it.
         new[layout.tls_key.path], new[layout.tls_cert.path] = key, cert
-    if not have[layout.prometheus_yml.path]:
+    if prometheus_config and not have[layout.prometheus_yml.path]:
         new[layout.prometheus_yml.path] = PROMETHEUS_YML.encode()
 
-    write_order = [
-        layout.master_key,
-        layout.token,
-        layout.tls_key,
-        layout.tls_cert,
-        layout.prometheus_yml,
-    ]
+    write_order = [layout.master_key, layout.token, layout.tls_key, layout.tls_cert]
+    if prometheus_config:
+        write_order.append(layout.prometheus_yml)
     for f in write_order:
         if f.path in new and _write_new(f, new[f.path]):
             out(f"Created the {f.label}")

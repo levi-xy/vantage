@@ -10,8 +10,9 @@ runs the registry and cosign commands around it::
 
     python3 scripts/release_promote.py check-source v1.2.3-rc.2 v1.2.3
         the final tag's commit is the rc's commit, or a descendant whose only changes are
-        release metadata (README.md, CHANGELOG.md, and deploy/compose.standalone.yml with
-        nothing but its Vantage image tags and the backend's VANTAGE_RELEASE changed);
+        release metadata (README.md, CHANGELOG.md, and deploy/compose.standalone.yml and
+        deploy/compose.lite.yml with nothing but their Vantage image tags and the backend's
+        VANTAGE_RELEASE changed);
         prints the rc's commit
 
     python3 scripts/release_promote.py digest < inspect.json
@@ -36,6 +37,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
 
@@ -45,14 +47,16 @@ FINAL_TAG_RE = re.compile(r"v(?P<version>\d+\.\d+\.\d+)")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 STANDALONE = "deploy/compose.standalone.yml"
+LITE = "deploy/compose.lite.yml"
 # Files that may change between the tested rc and the final tag: none of them is in an
 # image (the build contexts are backend/, frontend/, LICENSE and NOTICE) or in the
-# install bundle, and the standalone compose file is rewritten to the release's version
-# by make_bundle.py anyway. In the standalone file only the image tags and VANTAGE_RELEASE
+# install bundle, and the standalone and lite compose files are rewritten to the release's
+# version by make_bundle.py anyway. In those two only the image tags and VANTAGE_RELEASE
 # may change (the version the promoted images report, bumped with the tags).
 # deploy/docker-compose.yml is not listed: it names no version (the bundle gets its
 # image tags and VANTAGE_RELEASE from make_bundle.py), so it never needs a change.
-RELEASE_METADATA = ("README.md", "CHANGELOG.md", STANDALONE)
+STANDALONE_FILES = (STANDALONE, LITE)
+RELEASE_METADATA = ("README.md", "CHANGELOG.md", *STANDALONE_FILES)
 
 
 class PromoteError(ValueError):
@@ -88,25 +92,36 @@ def pick_rc(final_tag: str, tags: list[str]) -> str:
     return max(candidates)[1]
 
 
-def check_changes(changed: list[str], standalone_at_rc: str, standalone_at_final: str) -> None:
-    """Refuse a change between the rc and the final commit that could alter what ships."""
+def check_changes(
+    changed: list[str], at_rc: Mapping[str, str | None], at_final: Mapping[str, str | None]
+) -> None:
+    """Refuse a change between the rc and the final commit that could alter what ships.
+
+    ``at_rc`` and ``at_final`` hold each standalone compose file (STANDALONE_FILES) at the
+    two commits (None = not there)."""
     other = sorted(set(changed) - set(RELEASE_METADATA))
     if other:
         raise PromoteError(
             "the final tag's commit changes more than release metadata since the rc: "
             f"{', '.join(other)}. Tag a new rc from this commit and test that instead."
         )
-    if STANDALONE in changed:
-        bundle = _make_bundle()
-        try:
-            same = bundle.standalone_compose(
-                standalone_at_rc, "0.0.0"
-            ) == bundle.standalone_compose(standalone_at_final, "0.0.0")
-        except ValueError as exc:
-            raise PromoteError(f"{STANDALONE}: {exc}") from exc
+    bundle = _make_bundle()
+    for path in STANDALONE_FILES:
+        if path not in changed:
+            continue
+        old, new = at_rc.get(path), at_final.get(path)
+        if old is None or new is None:  # added or removed since the rc
+            same = False
+        else:
+            try:
+                same = bundle.standalone_compose(old, "0.0.0") == bundle.standalone_compose(
+                    new, "0.0.0"
+                )
+            except ValueError as exc:
+                raise PromoteError(f"{path}: {exc}") from exc
         if not same:
             raise PromoteError(
-                f"{STANDALONE} changes more than its Vantage image tags and VANTAGE_RELEASE "
+                f"{path} changes more than its Vantage image tags and VANTAGE_RELEASE "
                 "since the rc. "
                 "Tag a new rc from this commit and test that instead."
             )
@@ -200,10 +215,14 @@ def check_source(rc_tag: str, final_tag: str) -> str:
             )
         changed = _git("diff", "--name-only", "--no-renames", rc_commit, final_commit).splitlines()
 
-        def standalone(commit: str) -> str:
-            return _git("show", f"{commit}:{STANDALONE}")
+        def files(commit: str) -> dict[str, str | None]:
+            out: dict[str, str | None] = {}
+            for path in STANDALONE_FILES:
+                shown = _run_git("show", f"{commit}:{path}", check=False)
+                out[path] = shown.stdout if shown.returncode == 0 else None
+            return out
 
-        check_changes(changed, standalone(rc_commit), standalone(final_commit))
+        check_changes(changed, files(rc_commit), files(final_commit))
     return rc_commit
 
 

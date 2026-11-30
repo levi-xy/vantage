@@ -2,7 +2,8 @@
 // The version is the server's release version (`GET /me`), with "Built as" when the images
 // were built as another version (a final release promoted from its rc). A backend without
 // `GET /about` (or with some fields null) shows "unknown" for those rows; a backend that
-// reports no version shows the web app's own.
+// reports no version shows the web app's own. "Metric history" is the bundled Prometheus'
+// retention, or "managed by your Prometheus" for the lite install (your own Prometheus).
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -21,6 +22,7 @@ import {
   shortCommit,
   shownVersion,
 } from "../app/version";
+import type { About } from "../api/types";
 import { PageHeader } from "../components/PageHeader";
 
 /** "3 d 4 h", "2 h 5 min", "40 s". */
@@ -48,6 +50,14 @@ const linkClass = "font-medium underline";
 
 function text(value: unknown): string {
   return typeof value === "string" && value !== "" ? value : "unknown";
+}
+
+/** How long metric history is kept, from `GET /about`. */
+function history(data: About | undefined): string {
+  if (data?.prometheus_mode === "external") return "Managed by your Prometheus";
+  const retention = data?.prometheus_retention;
+  if (typeof retention === "string" && retention !== "") return `${retention} (bundled Prometheus)`;
+  return "unknown";
 }
 
 /** A source revision, shortened (the full one on hover), or "unknown". */
@@ -106,6 +116,7 @@ export function AboutPage() {
         </Row>
         <Row name="Database schema">{text(data?.schema_version)}</Row>
         <Row name="Prometheus">{text(data?.prometheus_version)}</Row>
+        <Row name="Metric history">{history(data)}</Row>
         <Row name="Running since">
           {Number.isNaN(started)
             ? "unknown"

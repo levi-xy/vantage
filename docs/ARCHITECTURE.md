@@ -15,6 +15,8 @@ How Vantage is put together, for someone about to change it. The binding rules (
 
 The browser only ever talks to the frontend container, and through it to the backend. It never reaches Prometheus or a device.
 
+The lite install (`deploy/compose.lite.yml`) has no `prometheus` container: the user's own Prometheus scrapes `/sd/targets` and `/metrics` through the frontend's HTTPS port (nginx forwards exactly those two paths when `VANTAGE_PROMETHEUS_ENDPOINTS=true`; the backend still checks the token), and the backend queries it at `VANTAGE_PROMETHEUS_URL` in `external` mode. See [OPERATIONS.md](OPERATIONS.md#bring-your-own-prometheus).
+
 ## Inside the backend
 
 ```

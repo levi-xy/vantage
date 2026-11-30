@@ -38,7 +38,8 @@ devices on private networks.
 - **The master key** (`deploy/secrets/master.key`): decrypts every stored credential.
 - **Admin accounts and sessions**: an admin can add devices, which makes the backend
   connect to internal addresses (within the network guard's policy).
-- **The Prometheus token**: lets its holder read `/sd/targets` and `/metrics`.
+- **The Prometheus token**: lets its holder read `/sd/targets` and `/metrics`. In the
+  lite install it is also held by your own Prometheus ([below](#lite-install-your-own-prometheus)).
 - **Inventory and metrics**: device names, addresses, ports, traffic. Readable by every
   logged-in user, not meant for anyone else.
 - **Availability** of the dashboard and of alerting.
@@ -74,7 +75,10 @@ physical access.
    `/sd/targets` hands it only targets the guard accepts, and the scrape job carries
    size limits.
 4. **Backend ↔ Prometheus.** Prometheus reads `/sd/targets` and `/metrics` with the
-   Prometheus token; the backend queries Prometheus on the compose network only.
+   Prometheus token; the backend queries Prometheus on the compose network only. In the
+   lite install both cross the network instead: your Prometheus reads the two paths
+   through the frontend's HTTPS port, and the backend queries it at
+   `VANTAGE_PROMETHEUS_URL` ([below](#lite-install-your-own-prometheus)).
 5. **Host shell → containers.** The admin CLI trusts anyone who can run
    `docker compose exec`.
 
@@ -784,7 +788,49 @@ The `vantage-targets` job in `deploy/prometheus/prometheus.yml` carries generic 
 (AGENTS.md Contract 4): at most 50,000 samples, 64 labels per series, 2,048 characters
 per label value and a 16 MB body per scrape. A scrape over a limit fails as a whole and
 the target shows as down, so one broken or hostile exporter can't fill Prometheus'
-memory or disk. Nothing device-specific is in that file.
+memory or disk. Nothing device-specific is in that file. The lite install's documented
+scrape config carries the same limits (a test keeps them equal), but there they are in
+your Prometheus' config, for you to keep.
+
+## Lite install (your own Prometheus)
+
+The lite compose file (`deploy/compose.lite.yml`, OPERATIONS.md "Bring your own
+Prometheus") leaves the bundled Prometheus out. What changes:
+
+- **Two backend paths on the HTTPS port.** With `VANTAGE_PROMETHEUS_ENDPOINTS=true` (set
+  by the lite file only; the standalone and `setup.sh` installs leave it off) the
+  frontend's nginx forwards exactly `/sd/targets` and `/metrics`: exact-match locations
+  whose `proxy_pass` names the same fixed path, so nginx never passes the raw request
+  path on and no other backend route becomes reachable through them (suffixes, dot
+  segments and encoded variants get the web app or a 404). The backend still demands the
+  Prometheus token for both (401 without it, compared in constant time), as it does on
+  the internal network. CI probes every backend route outside `/api/` through nginx in
+  both installs.
+- **The token is held by an outside Prometheus.** Whoever can read your Prometheus'
+  config or its token file can read Vantage's targets (device addresses, names, sites)
+  and its polled metrics. Keep the file readable only by the Prometheus user. The token
+  gives nothing else: no login, no API, no device credentials. Replacing it means
+  deleting the `prometheus-token` volume and copying the new file out again.
+- **TLS stays verified.** The documented scrape config pins Vantage's certificate with
+  `ca_file`; `insecure_skip_verify` would let anyone on the path read the token. The
+  backend's queries to your Prometheus are plain HTTP unless `VANTAGE_PROMETHEUS_URL` is
+  `https://`; optional basic or bearer auth to it is under
+  [Authentication to Prometheus](#authentication-to-prometheus).
+- **History is protected by your Prometheus, not by Vantage.** Vantage's roles and
+  sessions guard its own API only. Anyone who can query your Prometheus can read every
+  series Vantage hands it (inventory and metrics, the asset above), and its backups,
+  retention and access control are yours to run. Vantage's own backups don't include
+  the history in either install.
+- **Limits and labels are yours to keep.** The scrape limits ([below](#prometheus-scrape-limits))
+  live in your config now; dropping them lets one hostile exporter flood your
+  Prometheus. `honor_labels: true`, or relabeling that rewrites `vantage_*` labels, would
+  let an exporter's own labels replace the target labels Vantage sets: a device could
+  then pose as another device or another install. The default keeps them as
+  `exported_<name>`. Every query stays scoped to this install's `vantage_install`
+  ([Query proxy](#query-proxy)), exactly (`external` mode).
+- **Your Prometheus connects to the exporters.** Trust boundary 3 holds as before:
+  `/sd/targets` hands out only targets the network guard accepts, but your Prometheus
+  resolves and connects on its own, from wherever it runs.
 
 ## Accepted risks
 

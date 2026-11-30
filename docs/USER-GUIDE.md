@@ -353,6 +353,7 @@ The sidebar footer shows "Vantage <version>" (click it for the details); on a ph
 
 - **Version**: the release the server reports. A final release ships the images of its tested release candidate, so it may add "Built as 0.1.1-rc.1": the images were built as that release candidate and are otherwise the same. With a compose file from before 0.1.1, the version shown is the one the images were built as (take the new release's compose file to see the release, see [OPERATIONS.md](OPERATIONS.md#upgrading)).
 - **Server (backend)** and **Web app (frontend)**: the source commit each was built from (hover for the full one) and the build date.
+- **Metric history**: how long Prometheus keeps history, for example "30d (bundled Prometheus)". With your own Prometheus (the lite install) it says "Managed by your Prometheus": its own settings decide.
 - the database schema version, the Prometheus version, when the server last started, and a link to the release notes for this version.
 
 A value Vantage can't find shows as "unknown"; a development build shows "dev".

@@ -5,10 +5,11 @@
 #
 # The images the file names must already be present locally (CI builds them from the
 # checkout and writes their tag into the file with deploy/make_bundle.py). Removes the
-# stack and its volumes at the end. Needs docker, curl and sha256sum.
+# stack and its volumes at the end. Needs docker, curl, sha256sum and python3.
 set -eu
 
 file=${1:?usage: standalone_smoke.sh <compose file>}
+repo=$(cd "$(dirname "$0")/.." && pwd)
 dir=$(mktemp -d)
 cp "$file" "$dir/compose.yml"
 cd "$dir"
@@ -35,6 +36,11 @@ until curl -fsk -o /dev/null https://127.0.0.1:8443/healthz/live; do
     sleep 2
 done
 echo "ok: /healthz/live"
+
+# nginx forwards neither /sd/targets nor /metrics here (only the lite install does), and
+# no other backend path.
+python3 "$repo/scripts/lite_check.py" exposure --bundled --base https://127.0.0.1:8443 \
+    || fail "nginx exposes a backend path"
 
 # Owners and modes as setup.sh sets them (as root): uid gid mode per file.
 check_stat() {  # $1 = service, $2 = path, $3 = expected "mode uid gid"
