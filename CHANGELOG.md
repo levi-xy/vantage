@@ -2,7 +2,9 @@
 
 All notable changes, newest first. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version (0.2) may change behaviour, and its notes say how to upgrade.
 
-## Unreleased
+<a id="v0.2.0"></a>
+
+## Unreleased (0.2.0)
 
 - Every install has an id (a new `settings` row `install_id`, made by migration 0015 and kept in backups; a restore takes the backup's). Every series Vantage exposes, and every scrape target it hands to Prometheus, now carries `vantage_install=<id>`, and a new `vantage_build_info{version, commit}` gauge reports the running version.
 - Every query Vantage sends to Prometheus (cards, maps, alert rules, the self-check) is scoped to its install id, so several installs, or other data, can share one Prometheus without mixing. A query the scoping can't place with confidence is refused (400 `query not supported`) instead of being sent unscoped.
@@ -11,9 +13,9 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 - **Settings → Prometheus** (admins): optional authentication from Vantage to your Prometheus, none (default), basic or bearer. The password or token is stored encrypted, never shown again, and backed up and rotated with the other secrets. Both of Vantage's connections to Prometheus use it at once, with no restart. The "Prometheus is unreachable" banner learns two causes: `auth_failed` (Prometheus answered 401 or 403) and `credentials_unreadable` (the stored secret can't be read with this master key). Nothing to change on upgrade: auth stays off until you set it.
 - **Lite install: bring your own Prometheus.** A new release asset, `compose-lite.yml` (with its checksum in `SHA256SUMS`), is the standalone stack without the bundled Prometheus: your Prometheus scrapes Vantage and keeps the history, and Vantage queries it at `VANTAGE_PROMETHEUS_URL` (required in that file). Its nginx forwards exactly `/sd/targets` and `/metrics` on the HTTPS port, still behind the Prometheus token; no other backend path becomes reachable. The scrape config, copying the token and certificate out, Prometheus on the same machine and several installs sharing one Prometheus: [Bring your own Prometheus](docs/OPERATIONS.md#bring-your-own-prometheus). New frontend setting `VANTAGE_PROMETHEUS_ENDPOINTS` (default `false`; only the lite file sets it), new `standalone-init --no-prometheus-config`.
 - Settings → About shows the metric history: the bundled Prometheus' retention, or "Managed by your Prometheus" in the lite install. `GET /about` gains `prometheus_mode` and `prometheus_retention` (null with your own Prometheus).
+- Upgrading needs no action (unless you use your own Prometheus, see the behaviour change below): pull both images and recreate the stack; migration 0015 adds the install id. With the bundled Prometheus (the default URL) the scoping also accepts series stored before the upgrade (they carry no `vantage_install`), so chart history stays visible, and the new label doesn't change any alert's fingerprint, so open alerts keep their identity. New series carry the label from the first scrape after the restart.
 
 **Behaviour change:** if you already point `VANTAGE_PROMETHEUS_URL` at another Prometheus, the scoping is now exact (`external`), so series stored before this upgrade (they carry no `vantage_install`) no longer show in charts or alert rules. If that Prometheus holds only this install's data and you want that history, set `VANTAGE_PROMETHEUS_MODE=bundled`. With the bundled Prometheus nothing changes.
-- Upgrading needs no action (unless you use your own Prometheus, see the behaviour change above): pull both images and recreate the stack; migration 0015 adds the install id. With the bundled Prometheus (the default URL) the scoping also accepts series stored before the upgrade (they carry no `vantage_install`), so chart history stays visible, and the new label doesn't change any alert's fingerprint, so open alerts keep their identity. New series carry the label from the first scrape after the restart.
 
 <a id="v0.1.1"></a>
 
