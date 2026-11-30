@@ -812,7 +812,9 @@ Prometheus") leaves the bundled Prometheus out. What changes:
   gives nothing else: no login, no API, no device credentials. Replacing it means
   deleting the `prometheus-token` volume and copying the new file out again.
 - **TLS stays verified.** The documented scrape config pins Vantage's certificate with
-  `ca_file`; `insecure_skip_verify` would let anyone on the path read the token. The
+  `ca_file`; `insecure_skip_verify` would let anyone on the path read the token. With
+  `VANTAGE_HTTPS=false` (an explicit opt-out) the token crosses the network in clear text;
+  the frontend logs a warning at start, and that is only safe behind your own TLS proxy. The
   backend's queries to your Prometheus are plain HTTP unless `VANTAGE_PROMETHEUS_URL` is
   `https://`; optional basic or bearer auth to it is under
   [Authentication to Prometheus](#authentication-to-prometheus).

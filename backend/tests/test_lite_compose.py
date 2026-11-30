@@ -100,11 +100,13 @@ def test_the_standalone_install_doesnt_forward_the_prometheus_paths(
 # The nginx forwarding, as the entrypoint writes it.
 
 
-def _run_entrypoint(tmp_path: Path, value: str | None) -> subprocess.CompletedProcess[str]:
+def _run_entrypoint(
+    tmp_path: Path, value: str | None, extra: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     script = tmp_path / "entrypoint.sh"
     out = tmp_path / "out"
     script.write_text(ENTRYPOINT.read_text().replace("dir=/tmp/vantage-nginx", f"dir={out}"))
-    env = {"PATH": "/usr/bin:/bin"}
+    env = {"PATH": "/usr/bin:/bin", **(extra or {})}
     if value is not None:
         env["VANTAGE_PROMETHEUS_ENDPOINTS"] = value
     sh = shutil.which("sh") or "/bin/sh"
@@ -130,6 +132,13 @@ def test_lite_forwards_exactly_the_two_paths_to_fixed_uris(tmp_path: Path) -> No
         "http://backend:8000/metrics",
     ]
     assert conf.count("proxy_set_header X-Real-IP $remote_addr;") == 2
+
+
+def test_plain_http_with_the_endpoints_warns_about_the_token(tmp_path: Path) -> None:
+    result = _run_entrypoint(tmp_path, "true", {"VANTAGE_HTTPS": "false"})
+    assert result.returncode == 0
+    assert "token crosses the network unencrypted" in result.stderr
+    assert "unencrypted" not in _run_entrypoint(tmp_path, "true").stderr
 
 
 @pytest.mark.parametrize("value", ["yes", "TRUE", "1", ""])

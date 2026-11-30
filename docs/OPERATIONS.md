@@ -228,7 +228,7 @@ scrape_configs:
 - **Keep the limits.** They are the bundled Prometheus' limits: a misbehaving or hostile exporter can't flood your Prometheus. A scrape over a limit fails as a whole and that target shows as down.
 - **Keep the `vantage_*` labels.** Don't drop or rewrite them with `relabel_configs` or `metric_relabel_configs`: Vantage scopes every query by `vantage_install` and matches devices by `vantage_instance_id`, so charts, alerts and the device status depend on them.
 - **No `honor_labels: true`.** With the default (`false`), a label an exporter sends that clashes with a target label (`vantage_install`, `vantage_instance_id`, …) is kept as `exported_<name>`, so a device can't pass its data off as another device's or another install's.
-- **TLS stays verified:** `ca_file` pins Vantage's certificate. Don't use `insecure_skip_verify`: anyone on the path could then read the token.
+- **TLS stays verified:** `ca_file` pins Vantage's certificate. Don't use `insecure_skip_verify`: anyone on the path could then read the token. With `VANTAGE_HTTPS=false` the token travels unencrypted (the frontend logs a warning); only do that behind your own TLS proxy, and point the scrape config at the proxy.
 - **Interval:** keep it at 60 s or less. Vantage reports "Metrics not being collected" when its newest sample in Prometheus is more than 2 minutes old.
 
 The token gives access to `/sd/targets` and `/metrics` only. Vantage's nginx forwards exactly those two paths (only in the lite install, `VANTAGE_PROMETHEUS_ENDPOINTS=true`); no other backend path is reachable through them. If you ever replace the token (delete the `prometheus-token` volume and restart), copy it out again.

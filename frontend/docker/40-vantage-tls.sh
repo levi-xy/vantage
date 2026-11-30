@@ -51,7 +51,10 @@ location = /metrics {
     proxy_set_header X-Real-IP $remote_addr;
 }
 EOF
-        echo "$0: VANTAGE_PROMETHEUS_ENDPOINTS=true, forwarding /sd/targets and /metrics (token required)" >&2 ;;
+        echo "$0: VANTAGE_PROMETHEUS_ENDPOINTS=true, forwarding /sd/targets and /metrics (token required)" >&2
+        if [ "${VANTAGE_HTTPS:-true}" = false ]; then
+            echo "$0: WARNING: VANTAGE_HTTPS=false, so the Prometheus token crosses the network unencrypted; only do this behind your own TLS proxy" >&2
+        fi ;;
     false) : > "$dir/prometheus-endpoints.conf" ;;
     *) fail "VANTAGE_PROMETHEUS_ENDPOINTS must be true or false" ;;
 esac
