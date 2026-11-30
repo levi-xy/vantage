@@ -4,7 +4,8 @@
 #
 # VANTAGE_HTTPS=true (default): HTTPS on 8443 with the settings in tls.conf.
 # VANTAGE_HTTPS=false: explicit opt-out, plain HTTP on 8443 (for a LAN without TLS, or
-#   behind your own TLS proxy). Session cookies then need VANTAGE_COOKIE_SECURE=false.
+#   behind your own TLS proxy). VANTAGE_COOKIE_SECURE=false is needed only when browsers
+#   reach Vantage without TLS; behind your own TLS proxy keep it true.
 # VANTAGE_HSTS=true: send HSTS. Off by default: once a browser has seen HSTS it refuses
 #   to open the dashboard while the certificate isn't trusted, which would lock out a
 #   self-signed setup. Refused together with VANTAGE_HTTPS=false.
