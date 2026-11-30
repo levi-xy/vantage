@@ -9,9 +9,9 @@ So the final release ships byte for byte what was tested. A final tag with no rc
 
 What the promotion checks before it tags anything (`scripts/release_promote.py`, tested in `backend/tests/test_release_promote.py`):
 
-- the final version matches `deploy/compose.standalone.yml`: its image tags and the backend's `VANTAGE_RELEASE` (the guard in the first job, `deploy/make_bundle.py --check`, same as for any build);
+- the final version matches `deploy/compose.standalone.yml` and `deploy/compose.lite.yml`: their image tags and the backend's `VANTAGE_RELEASE` (the guard in the first job, `deploy/make_bundle.py --check`, same as for any build);
 - the rc it promotes is the highest `vX.Y.Z-rc.N` tag of that version;
-- the final tag's commit is the rc's commit, or a descendant whose only changes since the rc are release metadata: `README.md`, `CHANGELOG.md`, and `deploy/compose.standalone.yml` with nothing but its three Vantage image tags and its `VANTAGE_RELEASE` changed. None of those is in an image or in the setup.sh bundle, so the install files of the final release are the ones you tested too (apart from the version they name). Anything else (a fix, a docs page, a workflow change) is refused: tag a new rc;
+- the final tag's commit is the rc's commit, or a descendant whose only changes since the rc are release metadata: `README.md`, `CHANGELOG.md`, and `deploy/compose.standalone.yml` and `deploy/compose.lite.yml` with nothing but their three Vantage image tags and their `VANTAGE_RELEASE` changed. None of those is in an image or in the setup.sh bundle, so the install files of the final release are the ones you tested too (apart from the version they name). Anything else (a fix, a docs page, a workflow change) is refused: tag a new rc;
 - each rc image's digest carries a cosign signature from this workflow, run for that exact rc tag (`release.yml@refs/tags/vX.Y.Z-rc.N`), started at the rc's commit.
 
 Then it adds a second signature from the final tag's run (so `release.yml@refs/tags/vX.Y.Z` verifies too), makes sure (with a dry run) that copying the tags keeps the rc's digest, adds `X.Y.Z` to both images and only then moves `X.Y` and `latest`, and checks that every new tag resolves to the rc's digest. Both images are checked before either is signed or tagged, and a failure halfway never leaves `latest` on a backend and frontend from different releases. The SBOM and provenance are part of the image index, so they come along unchanged.
@@ -59,6 +59,7 @@ cd /root
 - [ ] **Anonymous pulls, both platforms.** This daemon is logged in nowhere, so a pull proves the packages are public:
   `docker pull ghcr.io/levi-xy/vantage-backend:0.1.1-rc.1` and the same for `vantage-frontend`; `docker buildx imagetools inspect ghcr.io/levi-xy/vantage-backend:0.1.1-rc.1` lists `linux/amd64` and `linux/arm64` (plus the attestation manifests).
 - [ ] **Standalone install, smoke script.** `curl -fLO https://github.com/levi-xy/vantage/releases/download/v0.1.1-rc.1/compose.yml`, then `docker compose -f compose.yml pull` and `sh /smoke.sh compose.yml` (the same checks CI runs on every PR, against the published images; it removes its stack at the end).
+- [ ] **Lite install, smoke script** (needs a checkout of the rc tag for `scripts/`). `curl -fLO https://github.com/levi-xy/vantage/releases/download/v0.1.1-rc.1/compose-lite.yml`, then `docker compose -f compose-lite.yml pull` and `scripts/lite_smoke.sh compose-lite.yml` (the CI job "lite" against the published images: a separate Prometheus from the documented scrape config, a ping device and an alert; it removes both at the end).
 - [ ] **setup.sh install** (after the smoke script, which frees port 8443 again). `curl -fLO https://github.com/levi-xy/vantage/releases/download/v0.1.1-rc.1/vantage-deploy.tar.gz`, `tar xzf vantage-deploy.tar.gz && cd vantage-deploy && ./setup.sh`: it ends healthy and prints a setup code. On your machine open `https://127.0.0.1:18443` (the port published above), create the admin with the code, add a device against a lab target and see its cards fill.
 - [ ] **Checksums.** In the folder with the downloads: `curl -fLO https://github.com/levi-xy/vantage/releases/download/v0.1.1-rc.1/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS`.
 - [ ] **Upgrade from the last final release**, if the release touches migrations, the compose files or secrets: install the previous version, add a device, then upgrade the way [OPERATIONS.md](OPERATIONS.md#upgrading) says and check the device, its secrets and the dashboards survive.
@@ -83,6 +84,7 @@ If something is wrong: fix it in a PR, merge, and tag `v0.1.1-rc.2` from the new
 A PR that changes only:
 
 - the three `ghcr.io/levi-xy/vantage-…` image tags in `deploy/compose.standalone.yml` to `0.1.1`, and the backend's `VANTAGE_RELEASE: "0.1.1"` in the same file (the version the UI shows; the guard refuses a final tag when the two differ);
+- the same in `deploy/compose.lite.yml` (the guard refuses a final tag when the two files name different versions);
 - the copy of that file in `README.md` (a test keeps the two equal);
 - the date of the version's `CHANGELOG.md` entry, which keeps its `<a id="v0.1.1"></a>` line above the heading (the About page links to `CHANGELOG.md#v0.1.1` at the release tag; the guard refuses a final tag without it).
 
@@ -121,11 +123,12 @@ Open the draft release, edit the notes (upgrade notes from the CHANGELOG at the 
 
 ```bash
 cd "$(mktemp -d)"
-for f in vantage-deploy.tar.gz compose.yml SHA256SUMS; do
+for f in vantage-deploy.tar.gz compose.yml compose-lite.yml SHA256SUMS; do
   curl -fLO "https://github.com/levi-xy/vantage/releases/latest/download/$f"
 done
 sha256sum -c --ignore-missing SHA256SUMS
-grep -c 'vantage-.*:0.1.1$' compose.yml   # 3
+grep -c 'vantage-.*:0.1.1$' compose.yml        # 3
+grep -c 'vantage-.*:0.1.1$' compose-lite.yml   # 3
 ```
 
 - [ ] the `/releases/latest/download/` links fetch this version's files (above);

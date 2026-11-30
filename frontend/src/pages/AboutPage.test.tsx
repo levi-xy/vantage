@@ -23,6 +23,7 @@ interface Server {
   version?: string;
   build?: string;
   commit?: string | null;
+  mode?: "bundled" | "external";
 }
 
 function aboutBody(server: Server) {
@@ -35,6 +36,8 @@ function aboutBody(server: Server) {
     prometheus_version: "2.55.1",
     // A minute's margin: the page reads the clock before this answer is built.
     started_at: new Date(Date.now() - 3 * 3600_000 - 60_000).toISOString(),
+    prometheus_mode: server.mode ?? "bundled",
+    prometheus_retention: server.mode === "external" ? null : "30d",
   };
 }
 
@@ -157,5 +160,16 @@ describe("About page", () => {
       "href",
       "https://github.com/levi-xy/vantage/releases",
     );
+  });
+
+  it("shows the bundled Prometheus' retention", async () => {
+    renderApp("/settings/about", backend("admin", { version: "0.2.0" }));
+    expect(await screen.findByText("30d (bundled Prometheus)")).toBeInTheDocument();
+  });
+
+  it("says history is managed by your Prometheus in the lite install", async () => {
+    renderApp("/settings/about", backend("viewer", { version: "0.2.0", mode: "external" }));
+    expect(await screen.findByText("Managed by your Prometheus")).toBeInTheDocument();
+    expect(screen.queryByText(/bundled Prometheus/)).not.toBeInTheDocument();
   });
 });

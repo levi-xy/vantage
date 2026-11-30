@@ -23,3 +23,4 @@ Earlier approvals (the first contract decisions, the audit fields, the net_guard
 | [2026-11-10](2026-11-10.md) | One-time setup code |
 | [2026-11-13](2026-11-13.md) | Viewers read-only for dashboards, release version and About page |
 | [2026-11-24](2026-11-24.md) | Install scoping and Prometheus auth (lite install) |
+| [2026-11-30](2026-11-30.md) | Lite install: About fields, Prometheus paths through the HTTPS port, your own scrape config |

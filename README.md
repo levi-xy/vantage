@@ -195,6 +195,8 @@ volumes:
 
 Settings, upgrades and restoring the key: [Standalone install](docs/OPERATIONS.md#standalone-install).
 
+Already run Prometheus? `compose-lite.yml` (same place) leaves the bundled one out and lets yours scrape Vantage: [Bring your own Prometheus](docs/OPERATIONS.md#bring-your-own-prometheus).
+
 Everything, the master key included, lives in the stack's volumes: `docker compose down` is safe, but `down -v`, `docker volume prune -a` or deleting the stack with its volumes erases the install, and redeploying under a different stack name starts an empty one ([details](docs/OPERATIONS.md#keep-the-volumes)).
 
 To install a specific version, take the files from its release instead: `https://github.com/levi-xy/vantage/releases/download/v<version>/vantage-deploy-<version>.tar.gz` (unpacks into `vantage-deploy-<version>/`) or `https://github.com/levi-xy/vantage/releases/download/v<version>/compose.yml`.

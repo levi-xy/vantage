@@ -72,6 +72,8 @@ vantage/
 │       └── components/
 ├── deploy/
 │   ├── docker-compose.yml
+│   ├── compose.standalone.yml      # the release's compose.yml (pulls the images)
+│   ├── compose.lite.yml            # the release's compose-lite.yml (your own Prometheus)
 │   ├── prometheus/prometheus.yml   # fixed bootstrap, never device-specific
 │   └── .env.example
 └── docs/
@@ -193,7 +195,7 @@ All routes under `/api/v1`, JSON, session auth, CSRF token on state-changing req
 | POST | `/setup` | none, only when no users exist | Create the first admin: `{username, password, setup_code}`. 409 once setup is done (checked first); a missing or wrong `setup_code`, or none stored, is 403 `{"detail", "reason": "setup_code_invalid"}` and creates nothing; wrong codes count on the per-client login limit (429). The code is never echoed, logged or audited |
 | POST | `/auth/login`, `/auth/logout` | none / any | Session |
 | GET | `/me` | any | Current user: `{id, username, role, csrf_token, server_version, server_commit}`; `server_version` = the release version: `VANTAGE_RELEASE` from the compose file (bumped with the image tags) when it is a plain version (`X.Y.Z` or `X.Y.Z-pre`; anything else is ignored with a WARNING), else the version the image was built as (the build's `VANTAGE_VERSION`, `"dev"` for an unstamped build). A promoted final release runs its rc's images, so only `VANTAGE_RELEASE` names it. `server_commit` = the source revision the image was built from (the build's `VANTAGE_COMMIT`), null when unknown. Unauthenticated routes (`/setup/status`, `/healthz`) never show a version |
-| GET | `/about` | any | What is running: `{backend_version, backend_build_version, backend_commit, backend_build_date, schema_version, prometheus_version, started_at}`; `backend_version` = the release version (as `server_version`), `backend_build_version` = the version the image was built as (an rc's for a promoted final release), `backend_commit` = as `server_commit`, `backend_build_date` from the image build's `VANTAGE_BUILD_DATE`, `schema_version` = the current Alembic revision, `prometheus_version` from Prometheus' `/api/v1/status/buildinfo` through the query proxy's client (3 s timeout, cached 60 s), `started_at` = the backend's last start (UTC). Any value that can't be known is null; never an address or error text. Read-only; 401 without a session |
+| GET | `/about` | any | What is running: `{backend_version, backend_build_version, backend_commit, backend_build_date, schema_version, prometheus_version, prometheus_mode, prometheus_retention, started_at}`; `backend_version` = the release version (as `server_version`), `backend_build_version` = the version the image was built as (an rc's for a promoted final release), `backend_commit` = as `server_commit`, `backend_build_date` from the image build's `VANTAGE_BUILD_DATE`, `schema_version` = the current Alembic revision, `prometheus_version` from Prometheus' `/api/v1/status/buildinfo` through the query proxy's client (3 s timeout, cached 60 s), `prometheus_mode` = `bundled` / `external` (as in Install scope), `prometheus_retention` = the bundled Prometheus' configured retention (`VANTAGE_PROMETHEUS_RETENTION`), null in `external` mode (the user's Prometheus keeps the history), `started_at` = the backend's last start (UTC). Any value that can't be known is null; never an address or error text. Read-only; 401 without a session |
 | POST | `/me/password` | any | Change your own password: `{current_password, new_password}`; ends your other sessions |
 | GET/POST | `/users` | admin | List users / create one: `{username, password, role}` (no response carries a password or hash) |
 | PATCH/DELETE | `/users/{id}` | admin | Change the role (`{role}`) / delete |
@@ -232,9 +234,10 @@ Instance responses (list and single) carry `color` (the palette name) and `statu
 
 Outside `/api/v1`:
 - `GET /healthz`: unauthenticated. `200 {"status": "ok"}`, or `503 {"reason": <code>}` with exactly one fixed code and nothing else; when several apply, the first of `maintenance` (the maintenance lock is held), `key_mismatch` (the master key doesn't match the stored secrets), `evaluator_stalled`, `prometheus_unreachable`, `metrics_not_collected`, `notifications_stuck` (a message unfinished for more than 15 minutes or failed within 24 h, except the failed messages of a resolved `key_mismatch` system alert, whose RESOLVED message stands in for them; counted at most every 5 s) wins. `GET /healthz/live`: 200 while the web server runs (setup.sh and any container healthcheck use it, so an outage never restarts the backend).
-- `GET /sd/targets`: Prometheus HTTP SD format, **bearer-token protected** (token from env, shared only with Prometheus)
+- `GET /sd/targets`: Prometheus HTTP SD format, **bearer-token protected** (token from env, shared only with Prometheus: the bundled one on the internal network, or in the lite install the user's own)
 - `GET /metrics`: polled metrics + Vantage's own health metrics, bearer-token protected. `vantage_instance_up` is emitted only for instances the collector polls; scrape-only targets rely on Prometheus' own `up`. Every sample carries `vantage_install`, and the gauge `vantage_build_info{version, commit}` = 1 reports the running build (the self-check looks for it). Next to it, `vantage_poll_consecutive_failed_cycles` counts each polled instance's failed poll cycles in a row. `vantage_alert_notifications_pending` (gauge: unfinished outbox rows) and `vantage_alert_notifications_failed_total` (counter: rows that ended `failed` since the backend started) describe notification delivery.
 - Prometheus token: read from `VANTAGE_PROMETHEUS_TOKEN_FILE` (preferred) or `VANTAGE_PROMETHEUS_TOKEN`, at least 32 characters. Not configured → the app starts and both endpoints answer 503. Configured but unusable (unreadable, empty, too short) → the app refuses to start.
+- Lite install (`deploy/compose.lite.yml`, no bundled Prometheus, `external` mode): the frontend's nginx forwards exactly `/sd/targets` and `/metrics` to the backend on its HTTPS port when `VANTAGE_PROMETHEUS_ENDPOINTS=true` (default `false`; only the lite file sets it), as exact-match locations with a fixed upstream URI, so no other backend path outside `/api/` becomes reachable. The token is still required for both.
 
 ---
 
@@ -246,6 +249,8 @@ Outside `/api/v1`:
 - Prometheus self-scrape
 
 Nothing device-specific is ever added to it.
+
+The lite install has no bundled Prometheus: its scrape config is the snippet in `docs/OPERATIONS.md` ("Bring your own Prometheus") that users add to their own Prometheus. It has the same two Vantage jobs (recommended names `vantage-targets` and `vantage-backend`) over HTTPS with the token and the pinned certificate, and the same scrape limits as the bootstrap file (a test keeps them equal); it never sets `honor_labels: true` or drops the `vantage_*` labels.
 
 ---
 
@@ -260,7 +265,7 @@ Nothing device-specific is ever added to it.
 - Redirects are not followed automatically. If needed, each hop is re-checked
 - Timeouts on every request (connect 5 s, total 15 s by default)
 - **ICMP ping:** real ICMP echo is allowed, only through a guarded ping client in `net_guard`. It follows the same rules as every other outbound call: resolve once, check every address, ping only the checked address, never a cloud host; it also caps the packet count and total time. Raw sockets never appear in integration code. The backend container may send ICMP: prefer unprivileged ICMP datagram sockets (the `net.ipv4.ping_group_range` sysctl on the container); add `cap_add: NET_RAW` only if that proves unworkable. The container keeps running as a non-root user either way.
-- **Scrape targets:** Prometheus connects to targets itself, outside `net_guard`, so `/sd/targets` checks every target with the instance's guard first and leaves out any it refuses (a DNS failure also leaves the target out). Prometheus resolves hostnames again when scraping, so only IP-literal targets are fully protected against DNS rebinding.
+- **Scrape targets:** Prometheus connects to targets itself, outside `net_guard`, so `/sd/targets` checks every target with the instance's guard first and leaves out any it refuses (a DNS failure also leaves the target out). Prometheus resolves hostnames again when scraping, so only IP-literal targets are fully protected against DNS rebinding. In the lite install the user's Prometheus may scrape from another network than Vantage's, so this check reflects Vantage's view of the network, not the scraper's (SECURITY.md says so).
 
 ---
 

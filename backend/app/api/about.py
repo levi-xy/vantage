@@ -1,10 +1,15 @@
 """What is running (maintainer-approved 2026-11-13): ``GET /about``, any logged-in user.
 
 Read-only. Every value that can't be known is null; no error text, no addresses.
+
+``prometheus_mode`` and ``prometheus_retention`` (lite install): ``bundled`` reports the
+retention the compose file gives the bundled Prometheus (VANTAGE_PROMETHEUS_RETENTION);
+``external`` reports null, since the user's own Prometheus decides how long history is kept.
 """
 
 import logging
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
@@ -29,6 +34,10 @@ class About(BaseModel):
     schema_version: str | None
     prometheus_version: str | None
     started_at: datetime
+    # How queries are scoped (bundled / external) and the bundled Prometheus' retention
+    # (None with your own Prometheus: its retention is yours to set).
+    prometheus_mode: Literal["bundled", "external"]
+    prometheus_retention: str | None
 
 
 @router.get("/about")
@@ -40,6 +49,8 @@ async def about(_auth: AuthDep, db: DbDep, prometheus: PrometheusDep, request: R
     except SQLAlchemyError:
         log.debug("alembic_version unreadable")
     info = version.current()
+    settings = request.app.state.settings
+    mode = settings.prometheus_mode
     return About(
         backend_version=info.release,
         backend_build_version=info.build,
@@ -48,4 +59,6 @@ async def about(_auth: AuthDep, db: DbDep, prometheus: PrometheusDep, request: R
         schema_version=schema,
         prometheus_version=await prometheus.version(),
         started_at=request.app.state.started_at,
+        prometheus_mode=mode,
+        prometheus_retention=settings.prometheus_retention if mode == "bundled" else None,
     )

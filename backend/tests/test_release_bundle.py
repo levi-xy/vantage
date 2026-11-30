@@ -92,12 +92,13 @@ def test_bundle_holds_what_an_install_needs_and_no_secret(tmp_path: Path, top: s
         assert "/secrets/" not in name and "/certs/" not in name
 
 
-def test_build_writes_both_bundles_and_the_standalone_compose(tmp_path: Path) -> None:
+def test_build_writes_both_bundles_and_the_standalone_composes(tmp_path: Path) -> None:
     paths = bundle.build("1.2.3-rc.1", tmp_path)
     assert [p.name for p in paths] == [
         "vantage-deploy-1.2.3-rc.1.tar.gz",
         "vantage-deploy.tar.gz",
         "compose.yml",
+        "compose-lite.yml",
     ]
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted(p.name for p in paths)
 
@@ -113,6 +114,31 @@ def test_standalone_compose_gets_the_release_version(tmp_path: Path) -> None:
     # Nothing else changes.
     strip = re.compile(r"(vantage-(?:backend|frontend)):\S+|(VANTAGE_RELEASE: )\S+")
     assert strip.sub(r"\1\2", out) == strip.sub(r"\1\2", source)
+
+
+def test_lite_compose_gets_the_release_version(tmp_path: Path) -> None:
+    source = (REPO / "deploy" / "compose.lite.yml").read_text()
+    bundle.build("1.2.3-rc.9", tmp_path)
+    out = (tmp_path / "compose-lite.yml").read_text()
+    assert out.count("ghcr.io/levi-xy/vantage-backend:1.2.3-rc.9\n") == 2  # init, backend
+    assert out.count("ghcr.io/levi-xy/vantage-frontend:1.2.3-rc.9\n") == 1
+    assert out.count('VANTAGE_RELEASE: "1.2.3-rc.9"\n') == 1
+    assert "prom/prometheus" not in out
+    strip = re.compile(r"(vantage-(?:backend|frontend)):\S+|(VANTAGE_RELEASE: )\S+")
+    assert strip.sub(r"\1\2", out) == strip.sub(r"\1\2", source)
+
+
+@pytest.mark.parametrize("name", ["compose.standalone.yml", "compose.lite.yml"])
+def test_the_two_standalone_files_must_name_the_same_version(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for f in ("compose.standalone.yml", "compose.lite.yml", "docker-compose.yml"):
+        (tmp_path / f).write_text((REPO / "deploy" / f).read_text())
+    target = tmp_path / name
+    target.write_text(bundle.standalone_compose(target.read_text(), "9.9.9"))
+    monkeypatch.setattr(bundle, "DEPLOY", tmp_path)
+    with pytest.raises(ValueError, match="different versions"):
+        bundle.source_version()
 
 
 def test_standalone_compose_without_the_three_images_is_refused() -> None:
@@ -135,6 +161,7 @@ def test_the_standalone_release_must_match_its_image_tags(
     changed = source.replace(old.format(v=named), new)
     assert changed != source
     (tmp_path / "compose.standalone.yml").write_text(changed)
+    (tmp_path / "compose.lite.yml").write_text((REPO / "deploy" / "compose.lite.yml").read_text())
     (tmp_path / "docker-compose.yml").write_text(
         (REPO / "deploy" / "docker-compose.yml").read_text()
     )

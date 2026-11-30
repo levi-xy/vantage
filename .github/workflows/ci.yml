@@ -111,6 +111,25 @@ jobs:
       - name: Start it from scratch and check it
         run: scripts/standalone_smoke.sh dist/compose.yml
 
+  # The lite install (your own Prometheus): the lite compose file with images built from
+  # this checkout, next to a separate Prometheus configured from the scrape config in
+  # docs/OPERATIONS.md. nginx forwards exactly /sd/targets and /metrics (token required),
+  # Prometheus scrapes both over the pinned certificate, a ping device's samples come back
+  # through the API and an alert rule fires.
+  lite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build the images
+        run: |
+          docker build -t ghcr.io/levi-xy/vantage-backend:0.0.0-ci --build-context license=. backend
+          docker build -t ghcr.io/levi-xy/vantage-frontend:0.0.0-ci --build-context license=. frontend
+      - name: Write the lite compose file for these images
+        run: python3 deploy/make_bundle.py 0.0.0-ci dist
+      - name: Start it with a separate Prometheus and check it
+        run: scripts/lite_smoke.sh dist/compose-lite.yml
+
   # The same smoke under Docker user-namespace remapping, as in an unprivileged LXC:
   # root in a container maps to a high host UID. Catches sysctl, GID and volume
   # ownership bugs that the plain runner can't show. Remapping is switched on before

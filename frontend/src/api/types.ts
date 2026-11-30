@@ -46,6 +46,10 @@ export interface About {
   prometheus_version: string | null;
   /** The backend's last start, UTC ISO 8601. */
   started_at: string;
+  /** How queries are scoped: the bundled Prometheus, or your own (the lite install). */
+  prometheus_mode?: "bundled" | "external";
+  /** The bundled Prometheus' retention (e.g. "30d"); null with your own Prometheus. */
+  prometheus_retention?: string | null;
 }
 
 /** `GET /settings/time` (any role) and the response of `PUT` (admin). */

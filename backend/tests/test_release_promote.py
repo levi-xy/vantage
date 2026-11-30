@@ -52,13 +52,23 @@ def _standalone() -> str:
     return (REPO / "deploy" / "compose.standalone.yml").read_text()
 
 
+def _lite() -> str:
+    return (REPO / "deploy" / "compose.lite.yml").read_text()
+
+
+def _files(standalone: str, lite: str | None = None) -> dict[str, str | None]:
+    return {promote.STANDALONE: standalone, promote.LITE: _lite() if lite is None else lite}
+
+
 def test_release_metadata_may_change_between_rc_and_final() -> None:
     at_rc = promote._make_bundle().standalone_compose(_standalone(), "0.1.0")
     at_final = promote._make_bundle().standalone_compose(_standalone(), "0.1.1")
     promote.check_changes(
-        ["README.md", "CHANGELOG.md", "deploy/compose.standalone.yml"], at_rc, at_final
+        ["README.md", "CHANGELOG.md", "deploy/compose.standalone.yml"],
+        _files(at_rc),
+        _files(at_final),
     )
-    promote.check_changes([], at_rc, at_rc)
+    promote.check_changes([], _files(at_rc), _files(at_rc))
 
 
 @pytest.mark.parametrize(
@@ -66,7 +76,7 @@ def test_release_metadata_may_change_between_rc_and_final() -> None:
 )
 def test_any_other_change_since_the_rc_is_refused(changed: list[str]) -> None:
     with pytest.raises(promote.PromoteError, match="more than release metadata"):
-        promote.check_changes(changed, _standalone(), _standalone())
+        promote.check_changes(changed, _files(_standalone()), _files(_standalone()))
 
 
 def test_a_vantage_release_bump_with_the_tags_is_accepted() -> None:
@@ -76,7 +86,7 @@ def test_a_vantage_release_bump_with_the_tags_is_accepted() -> None:
     at_rc = bundle.standalone_compose(_standalone(), "1.2.2")
     at_final = bundle.standalone_compose(_standalone(), "1.2.3")
     assert 'VANTAGE_RELEASE: "1.2.2"' in at_rc and 'VANTAGE_RELEASE: "1.2.3"' in at_final
-    promote.check_changes(["deploy/compose.standalone.yml"], at_rc, at_final)
+    promote.check_changes(["deploy/compose.standalone.yml"], _files(at_rc), _files(at_final))
 
 
 @pytest.mark.parametrize(
@@ -91,19 +101,49 @@ def test_any_other_standalone_env_change_is_refused(old: str, new: str) -> None:
     changed = _standalone().replace(old, new, 1)
     assert changed != _standalone()
     with pytest.raises(promote.PromoteError, match=r"deploy/compose\.standalone\.yml"):
-        promote.check_changes(["deploy/compose.standalone.yml"], _standalone(), changed)
+        promote.check_changes(
+            ["deploy/compose.standalone.yml"], _files(_standalone()), _files(changed)
+        )
 
 
 def test_the_source_compose_file_never_changes_between_rc_and_final() -> None:
     with pytest.raises(promote.PromoteError, match=r"deploy/docker-compose\.yml"):
-        promote.check_changes(["deploy/docker-compose.yml"], _standalone(), _standalone())
+        promote.check_changes(
+            ["deploy/docker-compose.yml"], _files(_standalone()), _files(_standalone())
+        )
 
 
 def test_a_standalone_compose_change_beyond_the_tags_is_refused() -> None:
     changed = _standalone().replace("restart: unless-stopped", "restart: always", 1)
     assert changed != _standalone()
     with pytest.raises(promote.PromoteError, match="more than its Vantage image tags"):
-        promote.check_changes(["deploy/compose.standalone.yml"], _standalone(), changed)
+        promote.check_changes(
+            ["deploy/compose.standalone.yml"], _files(_standalone()), _files(changed)
+        )
+
+
+def test_a_lite_compose_version_bump_is_accepted() -> None:
+    bundle = promote._make_bundle()
+    at_rc = _files(_standalone(), bundle.standalone_compose(_lite(), "1.2.2"))
+    at_final = _files(_standalone(), bundle.standalone_compose(_lite(), "1.2.3"))
+    promote.check_changes(["deploy/compose.lite.yml"], at_rc, at_final)
+
+
+def test_a_lite_compose_change_beyond_the_tags_is_refused() -> None:
+    changed = _lite().replace(
+        'VANTAGE_PROMETHEUS_ENDPOINTS: "true"', 'VANTAGE_PROMETHEUS_ENDPOINTS: "false"'
+    )
+    assert changed != _lite()
+    with pytest.raises(promote.PromoteError, match=r"deploy/compose\.lite\.yml changes more"):
+        promote.check_changes(
+            ["deploy/compose.lite.yml"], _files(_standalone()), _files(_standalone(), changed)
+        )
+
+
+def test_a_lite_compose_added_since_the_rc_is_refused() -> None:
+    at_rc: dict[str, str | None] = {promote.STANDALONE: _standalone(), promote.LITE: None}
+    with pytest.raises(promote.PromoteError, match=r"deploy/compose\.lite\.yml"):
+        promote.check_changes(["deploy/compose.lite.yml"], at_rc, _files(_standalone()))
 
 
 def test_digest_from_imagetools() -> None:
@@ -171,6 +211,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "deploy").mkdir()
     (tmp_path / "backend").mkdir()
     (tmp_path / "deploy" / "compose.standalone.yml").write_text(_standalone())
+    (tmp_path / "deploy" / "compose.lite.yml").write_text(_lite())
     (tmp_path / "backend" / "app.py").write_text("print('example')\n")
     (tmp_path / "README.md").write_text("Vantage\n")
     _git(tmp_path, "init", "-q")
@@ -198,6 +239,8 @@ def test_the_final_may_be_the_rc_commit_or_a_metadata_only_descendant(repo: Path
     assert re.fullmatch(r"[0-9a-f]{40}", rc_commit)
     compose = repo / "deploy" / "compose.standalone.yml"
     compose.write_text(promote._make_bundle().standalone_compose(compose.read_text(), "1.2.3"))
+    lite = repo / "deploy" / "compose.lite.yml"
+    lite.write_text(promote._make_bundle().standalone_compose(lite.read_text(), "1.2.3"))
     (repo / "README.md").write_text("Vantage 1.2.3\n")
     _commit(repo, "v1.2.3")
     assert promote.check_source("v1.2.3-rc.1", "v1.2.3") == rc_commit

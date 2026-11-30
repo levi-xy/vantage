@@ -21,8 +21,8 @@ concurrency:
 
 jobs:
   # Before anything is built or pushed: a final release tag must match the version in
-  # deploy/compose.standalone.yml (its image tags and the backend's VANTAGE_RELEASE, which
-  # must agree), the file the README shows, so the copy people paste never names an old
+  # deploy/compose.standalone.yml and deploy/compose.lite.yml (their image tags and the
+  # backend's VANTAGE_RELEASE, which must all agree), the files the README points to, so the copy people paste never names an old
   # release and the UI shows the release, not the rc the images were built as. Any tag
   # also needs a deploy/docker-compose.yml the bundle can stamp (no VANTAGE_RELEASE of its
   # own: make_bundle.py writes it next to the image tag). Pre-release tags skip the match.
@@ -33,7 +33,7 @@ jobs:
       final: ${{ steps.kind.outputs.final }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: The tag matches the standalone compose file
+      - name: The tag matches the standalone and lite compose files
         run: python3 deploy/make_bundle.py --check "$GITHUB_REF_NAME"
       - id: kind
         name: Release candidate or final release
@@ -130,8 +130,8 @@ jobs:
   # A final release ships the exact images of its newest release candidate: no rebuild.
   # scripts/release_promote.py picks the rc and checks it. Nothing is tagged unless the
   # rc's commit is the final tag's commit (or an ancestor that differs only in release
-  # metadata: README.md, CHANGELOG.md, the standalone compose file's image tags and
-  # VANTAGE_RELEASE) and both
+  # metadata: README.md, CHANGELOG.md, the standalone and lite compose files' image tags
+  # and VANTAGE_RELEASE) and both
   # images carry the rc run's cosign signature for that commit. Both images are checked
   # before either is signed or tagged, so a refused promotion changes nothing.
   promote:
@@ -259,8 +259,9 @@ jobs:
   # The install files and their checksums, attached to a DRAFT release: the owner reviews
   # the notes and publishes. vantage-deploy-<version>.tar.gz (deploy/ with a compose file
   # that pulls this version's images: just built for an rc, promoted for a final), the
-  # same bundle as vantage-deploy.tar.gz, and compose.yml (the standalone compose file
-  # with this version's images). The version-free names are what README's /releases/latest/download/ links fetch; GitHub's "latest"
+  # same bundle as vantage-deploy.tar.gz, compose.yml (the standalone compose file with
+  # this version's images) and compose-lite.yml (the same for the lite install, your own
+  # Prometheus). The version-free names are what README's /releases/latest/download/ links fetch; GitHub's "latest"
   # skips pre-releases, so those links follow the newest full release only.
   bundle:
     needs: [image, promote]
@@ -280,7 +281,7 @@ jobs:
 
       - name: Checksums
         working-directory: dist
-        run: sha256sum -- *.tar.gz compose.yml > SHA256SUMS
+        run: sha256sum -- *.tar.gz compose.yml compose-lite.yml > SHA256SUMS
 
       - name: Draft release
         env:

@@ -14,6 +14,7 @@ Run it where the backend runs::
         --new-key-file - < secrets/master.key.new
     docker compose run --rm backend python -m app.cli maintenance-unlock
     python -m app.cli standalone-init   (the standalone compose file's init service)
+    python -m app.cli standalone-init --no-prometheus-config   (the lite compose file's)
 
 ``restore`` and ``rotate-master-key`` are offline (P0-6): they hold the maintenance lock
 (``app.core.maintenance``) for their whole transaction and refuse to run while the
@@ -788,7 +789,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         allow_abbrev=False,
     )
-    commands.add_parser(
+    init = commands.add_parser(
         "standalone-init",
         help="(standalone compose init service) create the key, token, certificate and "
         "Prometheus config in their volumes",
@@ -799,6 +800,11 @@ def build_parser() -> argparse.ArgumentParser:
             "existing file and never prints a secret."
         ),
         allow_abbrev=False,
+    )
+    init.add_argument(
+        "--no-prometheus-config",
+        action="store_true",
+        help="leave out prometheus.yml (the lite install: you run your own Prometheus)",
     )
     commands.add_parser(
         "startup-gate",
@@ -831,7 +837,7 @@ def main(
     if args.command == "standalone-init":
         # Before the settings: there is no master key or token yet, and no database.
         try:
-            standalone_init.run(console.out)
+            standalone_init.run(console.out, prometheus_config=not args.no_prometheus_config)
         except standalone_init.InitError as exc:
             console.err(f"error: {exc}")
             return 1

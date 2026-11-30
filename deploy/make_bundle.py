@@ -15,11 +15,13 @@ Writes into ``dist/``:
   version-free ``/releases/latest/download/`` link.
 * ``compose.yml``: deploy/compose.standalone.yml with this version in its image tags and
   its ``VANTAGE_RELEASE``.
+* ``compose-lite.yml``: deploy/compose.lite.yml (the lite install, your own Prometheus),
+  stamped the same way.
 
 A final release (a version without ``-pre``) must match the version already in
-deploy/compose.standalone.yml (its image tags and its ``VANTAGE_RELEASE``), which the
-README shows (a test keeps the two equal), so the copy people paste never names an old
-release. The source deploy/docker-compose.yml builds from source and names no release:
+deploy/compose.standalone.yml and deploy/compose.lite.yml (their image tags and their
+``VANTAGE_RELEASE``), which the README shows (a test keeps them equal), so the copy people
+paste never names an old release. The source deploy/docker-compose.yml builds from source and names no release:
 its ``VANTAGE_RELEASE`` exists only in the bundle, written next to the image tag. The
 release workflow checks both before it builds any image::
 
@@ -43,9 +45,12 @@ INCLUDE = ("setup.sh", ".env.example", "prometheus", "exporters", "pfsense")
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
 # A Vantage image reference in the standalone compose file, up to the end of its tag.
 IMAGE_TAG_RE = re.compile(r"(?P<image>ghcr\.io/levi-xy/vantage-(?:backend|frontend)):\S+")
-# Services that run a Vantage image in compose.standalone.yml (init uses the backend's).
+# Services that run a Vantage image in compose.standalone.yml and compose.lite.yml (init
+# uses the backend's).
 STANDALONE_IMAGES = 3
-# The backend's release version in compose.standalone.yml (exactly one, quoted).
+# The standalone-style compose files in deploy/ and the release asset each becomes.
+STANDALONE_FILES = {"compose.standalone.yml": "compose.yml", "compose.lite.yml": "compose-lite.yml"}
+# The backend's release version in a standalone compose file (exactly one, quoted).
 RELEASE_RE = re.compile(r'^(?P<key>      VANTAGE_RELEASE: )"(?P<version>[^"\n]*)"$', re.MULTILINE)
 # The backend service in the source compose file, up to its "environment:" line: every
 # line of the service is indented by at least 4 spaces (or blank).
@@ -104,23 +109,34 @@ def standalone_compose(source: str, version: str) -> str:
     return out
 
 
-def source_version() -> str:
-    """The version deploy/compose.standalone.yml names: one for its three images and the
+def file_version(name: str, source: str) -> str:
+    """The version one standalone compose file names: one for its three images and the
     backend's VANTAGE_RELEASE."""
-    source = (DEPLOY / "compose.standalone.yml").read_text()
     tags = {m[0].rsplit(":", 1)[1] for m in IMAGE_TAG_RE.finditer(source)}
     releases = [m["version"] for m in RELEASE_RE.finditer(source)]
     if len(releases) != 1:
-        raise ValueError(
-            f"compose.standalone.yml needs one VANTAGE_RELEASE, found {len(releases)}"
-        )
+        raise ValueError(f"{name} needs one VANTAGE_RELEASE, found {len(releases)}")
     named = tags | set(releases)
     if len(named) != 1:
         raise ValueError(
-            "compose.standalone.yml names more than one version (image tags and "
-            f"VANTAGE_RELEASE): {sorted(named)}"
+            f"{name} names more than one version (image tags and VANTAGE_RELEASE): "
+            f"{sorted(named)}"
         )
     return named.pop()
+
+
+def source_version() -> str:
+    """The version deploy/compose.standalone.yml and deploy/compose.lite.yml name; the two
+    must agree."""
+    versions = {
+        name: file_version(name, (DEPLOY / name).read_text()) for name in STANDALONE_FILES
+    }
+    if len(set(versions.values())) != 1:
+        raise ValueError(
+            "the standalone compose files name different versions: "
+            + ", ".join(f"{name} {v}" for name, v in versions.items())
+        )
+    return next(iter(versions.values()))
 
 
 def check_release_version(version: str) -> None:
@@ -139,8 +155,9 @@ def check_release_version(version: str) -> None:
     named = source_version()
     if named != version:
         raise ValueError(
-            f"the tag is {version} but deploy/compose.standalone.yml (and the README copy) "
-            f"names {named}. Bump both to {version} in a PR, merge it, then tag that commit."
+            f"the tag is {version} but the standalone compose files (and the README copy) "
+            f"names {named}. Bump them to {version} in a PR, merge it, then "
+            "tag that commit."
         )
     # The About page links to CHANGELOG.md#v<version>; GitHub keeps the explicit anchor.
     if f'<a id="v{version}"></a>' not in (REPO / "CHANGELOG.md").read_text():
@@ -179,15 +196,15 @@ def build(version: str, out_dir: Path) -> list[Path]:
     check_release_version(version)
     out_dir.mkdir(parents=True, exist_ok=True)
     versioned = f"vantage-deploy-{version}"
-    standalone = out_dir / "compose.yml"
-    standalone.write_text(
-        standalone_compose((DEPLOY / "compose.standalone.yml").read_text(), version)
-    )
-    return [
+    written = [
         _bundle(version, out_dir / f"{versioned}.tar.gz", versioned),
         _bundle(version, out_dir / "vantage-deploy.tar.gz", "vantage-deploy"),
-        standalone,
     ]
+    for source, asset in STANDALONE_FILES.items():
+        path = out_dir / asset
+        path.write_text(standalone_compose((DEPLOY / source).read_text(), version))
+        written.append(path)
+    return written
 
 
 if __name__ == "__main__":
@@ -198,7 +215,7 @@ if __name__ == "__main__":
             if "-" in tag:
                 print(f"ok: {tag} is a pre-release; the README version isn't checked")
             else:
-                print(f"ok: {tag} matches deploy/compose.standalone.yml")
+                print(f"ok: {tag} matches deploy/compose.standalone.yml and compose.lite.yml")
         elif len(sys.argv) == 3:
             for written in build(sys.argv[1].removeprefix("v"), Path(sys.argv[2])):
                 print(written)

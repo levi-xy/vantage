@@ -163,6 +163,85 @@ Back up first (the backup command below works the same). Then replace the compos
 
 `init` never replaces `prometheus.yml`. If a release's notes say the Prometheus config changed, stop the stack, delete the `prometheus-config` volume (it holds nothing else) and start again. When a release changes the compose network, take the stack down and up again, as for the setup.sh install.
 
+## Bring your own Prometheus
+
+If you already run Prometheus, the lite install leaves the bundled one out: your Prometheus scrapes Vantage and stores the history, and Vantage queries it. The lite compose file is the standalone stack (above) without the Prometheus service and its volumes, so the setup code, key backup, volumes and upgrades work as described there (upgrade with the new release's `compose-lite.yml`). It is attached to every release as `compose-lite.yml`.
+
+You need Prometheus 2.28 or newer (HTTP service discovery), reachable from Vantage's server over the network, and Vantage reachable from your Prometheus on its HTTPS port (8443).
+
+### Install (lite)
+
+1. Get the file: `curl -fLO https://github.com/levi-xy/vantage/releases/latest/download/compose-lite.yml` (or paste it into Portainer or Dockge, as for the standalone install).
+2. Set two variables (stack environment variables, or a `.env` file next to the compose file):
+   - `VANTAGE_PROMETHEUS_URL`: your Prometheus as the backend container reaches it, for example `http://192.0.2.20:9090`. Required: the stack doesn't start without it.
+   - `VANTAGE_TLS_NAMES`: the address (and any names) your Prometheus uses to reach Vantage, for example `192.0.2.10`, so the certificate Vantage generates covers it and Prometheus can verify it. Set it before the first start: the certificate is made once. If it was made without it, stop the stack, delete the `tls` volume and start again (then copy the new certificate out, step 4).
+3. Start it: `docker compose -f compose-lite.yml up -d`, then get the setup code and back up the master key as for the [standalone install](#the-setup-code-standalone).
+4. Copy the token and the certificate out, from the folder that holds the compose file:
+
+   ```bash
+   docker compose -f compose-lite.yml cp backend:/run/secrets/prometheus_token ./prometheus_token
+   docker compose -f compose-lite.yml cp frontend:/run/secrets/tls_cert ./tls_cert
+   ```
+
+   Put both on the Prometheus server, for example in `/etc/prometheus/vantage/`, readable by the Prometheus user and nobody else (`chown root:prometheus` and `chmod 640` for the token). If Prometheus runs in a container, mount that folder read-only. Delete the copies on Vantage's server. If you put your own certificate into the `tls` volume, use its CA's certificate as `tls_cert` instead.
+5. Add the scrape jobs below to your `prometheus.yml`, replacing `192.0.2.10` with Vantage's address, and reload Prometheus.
+
+Settings → About then shows the metric history as "Managed by your Prometheus". If your Prometheus asks for a login, set it under Settings → Prometheus.
+
+### Scrape config
+
+<!-- lite-scrape-config:start -->
+```yaml
+scrape_configs:
+  # Devices with an exporter: Vantage hands out their targets and labels.
+  - job_name: vantage-targets
+    scrape_interval: 30s
+    sample_limit: 50000
+    label_limit: 64
+    label_value_length_limit: 2048
+    body_size_limit: 16MB
+    http_sd_configs:
+      - url: https://192.0.2.10:8443/sd/targets
+        refresh_interval: 60s
+        authorization:
+          type: Bearer
+          credentials_file: /etc/prometheus/vantage/prometheus_token
+        tls_config:
+          ca_file: /etc/prometheus/vantage/tls_cert
+
+  # Devices Vantage polls itself (API, SNMP, ping) and its own health.
+  - job_name: vantage-backend
+    scrape_interval: 30s
+    scheme: https
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/vantage/prometheus_token
+    tls_config:
+      ca_file: /etc/prometheus/vantage/tls_cert
+    static_configs:
+      - targets: ["192.0.2.10:8443"]
+```
+<!-- lite-scrape-config:end -->
+
+- **Job names:** `vantage-targets` and `vantage-backend` are recommended, not required: Vantage finds its own data by its `vantage_install` label, not by job name. Prometheus needs each job name to be unique, so with several installs give each its own pair (below).
+- **Keep the limits.** They are the bundled Prometheus' limits: a misbehaving or hostile exporter can't flood your Prometheus. A scrape over a limit fails as a whole and that target shows as down.
+- **Keep the `vantage_*` labels.** Don't drop or rewrite them with `relabel_configs` or `metric_relabel_configs`: Vantage scopes every query by `vantage_install` and matches devices by `vantage_instance_id`, so charts, alerts and the device status depend on them.
+- **No `honor_labels: true`.** With the default (`false`), a label an exporter sends that clashes with a target label (`vantage_install`, `vantage_instance_id`, …) is kept as `exported_<name>`, so a device can't pass its data off as another device's or another install's.
+- **TLS stays verified:** `ca_file` pins Vantage's certificate. Don't use `insecure_skip_verify`: anyone on the path could then read the token. With `VANTAGE_HTTPS=false` the token travels unencrypted (the frontend logs a warning); only do that behind your own TLS proxy, and point the scrape config at the proxy.
+- **Address:** scrape Vantage by a name or address its certificate covers (one of `VANTAGE_TLS_NAMES`), in both jobs, or Prometheus refuses the certificate. `VANTAGE_PUBLIC_HOSTS` doesn't apply here: it guards the dashboard and API (`/api/`) only, so `/sd/targets` and `/metrics` answer whatever name Prometheus uses, and you don't need to add it to that list.
+- **Interval:** keep it at 60 s or less. Vantage reports "Metrics not being collected" when its newest sample in Prometheus is more than 2 minutes old.
+
+The token gives access to `/sd/targets` and `/metrics` only. Vantage's nginx forwards exactly those two paths (only in the lite install, `VANTAGE_PROMETHEUS_ENDPOINTS=true`); no other backend path is reachable through them. If you ever replace the token (delete the `prometheus-token` volume and restart), copy it out again.
+
+### Prometheus on the same machine
+
+Use the server's LAN address both ways: `VANTAGE_PROMETHEUS_URL=http://<LAN address>:9090` and the scrape targets `https://<LAN address>:8443`. `localhost` doesn't work: inside Vantage's containers it means the container itself, and the same goes for a Prometheus that runs in a container. So Prometheus has to listen on the LAN address (in a container, publish its port, for example `-p 9090:9090`), and the host firewall must let Docker's networks reach it. Joining Prometheus to Vantage's Docker network is not supported: that network is internal to the stack and its addresses can change between releases.
+
+### Several installs, one Prometheus
+
+Several Vantage installs can share one Prometheus. Each install has its own id, every series and target it hands out carries it as `vantage_install`, and each install only ever queries its own (an install never sees another's devices, charts or alerts). Give each install its own pair of jobs (for example `vantage-targets-office` and `vantage-backend-office`) and its own token and certificate files. The limits apply per scrape, so they stay the same for each.
+
 ## The setup code
 
 Creating the first admin in the browser needs a one-time setup code. `setup.sh` prints one after it starts Vantage (the [standalone install](#the-setup-code-standalone) never prints it). If you lost it, it didn't print, or it was already used without creating an admin, get a new one (this replaces the old code) from the folder you ran `setup.sh` in:
@@ -226,6 +305,8 @@ An alert resolves only after two clean checks on two different polls, where the 
 Rules whose expression can't be split into a value and a threshold (for example `a and b`, or `absent(...)`) resolve when their result is empty and the device has polled again; the rule list warns about them.
 
 ## Metric history
+
+With your own Prometheus (the [lite install](#bring-your-own-prometheus)), its retention settings decide how much history you keep; the rest of this section is about the bundled one. Vantage's charts reach back at most 31 days.
 
 Prometheus keeps 30 days of history or 10 GB on disk, whichever limit is reached first. When the size cap is hit, the oldest data goes first, so with many devices you may get less than 30 days. Change the limits with `VANTAGE_PROMETHEUS_RETENTION` (default `30d`) and `VANTAGE_PROMETHEUS_RETENTION_SIZE` (default `10GB`) in `.env`, then `docker compose up -d`.
 
