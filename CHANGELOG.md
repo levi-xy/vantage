@@ -4,7 +4,7 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 
 <a id="v0.2.0"></a>
 
-## 0.2.0 (2026-12-02)
+## 0.2.0 (2026-12-03)
 
 - Every install has an id (a new `settings` row `install_id`, made by migration 0015 and kept in backups; a restore takes the backup's). Every series Vantage exposes, and every scrape target it hands to Prometheus, now carries `vantage_install=<id>`, and a new `vantage_build_info{version, commit}` gauge reports the running version.
 - Every query Vantage sends to Prometheus (cards, maps, alert rules, the self-check) is scoped to its install id, so several installs, or other data, can share one Prometheus without mixing. A query the scoping can't place with confidence is refused (400 `query not supported`) instead of being sent unscoped.
