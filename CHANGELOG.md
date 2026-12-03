@@ -4,7 +4,7 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 
 <a id="v0.2.0"></a>
 
-## Unreleased (0.2.0)
+## 0.2.0 (2026-12-03)
 
 - Every install has an id (a new `settings` row `install_id`, made by migration 0015 and kept in backups; a restore takes the backup's). Every series Vantage exposes, and every scrape target it hands to Prometheus, now carries `vantage_install=<id>`, and a new `vantage_build_info{version, commit}` gauge reports the running version.
 - Every query Vantage sends to Prometheus (cards, maps, alert rules, the self-check) is scoped to its install id, so several installs, or other data, can share one Prometheus without mixing. A query the scoping can't place with confidence is refused (400 `query not supported`) instead of being sent unscoped.
@@ -15,6 +15,8 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 - Settings → About shows the metric history: the bundled Prometheus' retention, or "Managed by your Prometheus" in the lite install. `GET /about` gains `prometheus_mode` and `prometheus_retention` (null with your own Prometheus).
 - Frontend dependencies: react-router 7.18.7 (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj; neither is reachable in Vantage, which renders nothing on a server and uses no route loaders or actions). Build and test tooling: ws 8.23.1 and cross-spawn 7.1.2, neither part of the image's served files.
 - Upgrading needs no action (unless you use your own Prometheus, see the behaviour change below): pull both images and recreate the stack; migration 0015 adds the install id. With the bundled Prometheus (the default URL) the scoping also accepts series stored before the upgrade (they carry no `vantage_install`), so chart history stays visible, and the new label doesn't change any alert's fingerprint, so open alerts keep their identity. New series carry the label from the first scrape after the restart.
+- After upgrading, look over your alert rules: a rule saved before 0.2.0 whose query the scoping refuses (one using `info()`, for example) now fails: from the third failed check the rule shows an error on the Alerts page and its open alerts move to No data. Rewrite the query; common rules (`up == 0`, thresholds, `rate()`) are unaffected.
+- Going back to 0.1.1 needs the backup taken before the upgrade: 0.1.1 refuses to start on a database migration 0015 has upgraded ("Can't locate revision identified by '0015'"). Restore that backup with the 0.1.1 images ([Backups](docs/OPERATIONS.md#backups)).
 
 **Behaviour change:** if you already point `VANTAGE_PROMETHEUS_URL` at another Prometheus, the scoping is now exact (`external`), so series stored before this upgrade (they carry no `vantage_install`) no longer show in charts or alert rules. If that Prometheus holds only this install's data and you want that history, set `VANTAGE_PROMETHEUS_MODE=bundled`. With the bundled Prometheus nothing changes.
 
