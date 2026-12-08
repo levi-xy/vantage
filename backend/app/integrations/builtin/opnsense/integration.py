@@ -478,13 +478,19 @@ def parse_uptime(raw: Any) -> float | None:
 
 
 def pf_state_count(payload: dict[str, Any] | None, _depth: int = 0) -> float | None:
-    """The state-table entry count inside ``pfctl -s info``'s parsed output."""
+    """The state-table entry count inside ``pfctl -s info``'s parsed output.
+
+    The count is a number, or (newer OPNsense) an object holding it as ``total``.
+    """
     if not payload or _depth > 4:
         return None
     table = payload.get("state-table")
     if isinstance(table, dict):
         for key in ("current-entries", "entries", "current entries"):
-            count = _number(table.get(key))
+            entry = table.get(key)
+            if isinstance(entry, dict):  # newer OPNsense: {"total": 500}
+                entry = entry.get("total")
+            count = _number(entry)
             if count is not None:
                 return count
     for value in payload.values():
