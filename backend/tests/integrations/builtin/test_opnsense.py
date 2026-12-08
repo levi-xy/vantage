@@ -307,6 +307,15 @@ async def test_poll_parses_the_fixtures(
     assert_no_secret(caplog.text)
 
 
+@pytest.mark.parametrize(
+    ("entries", "expected"),
+    [(1234, 1234), ({"total": 500}, 500), ({"total": "500"}, 500), ({"other": 1}, None)],
+)
+def test_pf_state_count_shapes(entries: object, expected: float | None) -> None:
+    payload = {"info": {"state-table": {"current-entries": entries}}}
+    assert opn.pf_state_count(payload) == expected
+
+
 async def test_poll_partial_failure_still_reports_the_rest(
     fake_net: FakeNetwork, caplog: pytest.LogCaptureFixture
 ) -> None:

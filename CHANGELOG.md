@@ -2,6 +2,10 @@
 
 All notable changes, newest first. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version (0.2) may change behaviour, and its notes say how to upgrade.
 
+## Unreleased
+
+- OPNsense: the States figure on the overview card (`vantage_opnsense_pf_states`) is filled again on OPNsense versions that report the state count as an object (`"current-entries": {"total": 500}`, seen on 26.7). Plain numbers still work. Closes #175.
+
 <a id="v0.2.0"></a>
 
 ## 0.2.0 (2026-12-03)
