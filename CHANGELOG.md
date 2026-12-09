@@ -4,7 +4,7 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 
 <a id="v0.2.1"></a>
 
-## Unreleased (0.2.1)
+## 0.2.1 (2026-12-08)
 
 - The backend no longer locks up under parallel requests (issue #177). Each request kept the write to its session's "last seen" time uncommitted until it finished, so on a dashboard refresh the browser's parallel requests queued behind each other's locks; a request waiting on Prometheus or a device held that lock, and its database connection, the whole time. On PostgreSQL this could deadlock the backend (`QueuePool limit ... reached`, connections waiting behind one left "idle in transaction", even `/healthz/live` timing out); on SQLite it showed as "database is locked". The refresh is now committed as soon as the request is authenticated. Nothing to change on upgrade.
 - OPNsense: the States figure on the overview card (`vantage_opnsense_pf_states`) now shows on OPNsense versions that report the state count as an object (`"current-entries": {"total": 500}`, seen on 26.7). Plain numbers still work. Closes #175.
