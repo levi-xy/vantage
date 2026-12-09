@@ -146,6 +146,12 @@ def authenticated(request: Request, db: DbDep, settings: SettingsDep) -> Authent
         raise _unauthenticated()
     if now - row.last_seen_at >= _LAST_SEEN_RESOLUTION:
         row.last_seen_at = now
+    # End the transaction here (issue #177): the refresh above is committed at once, and
+    # the connection goes back to the pool. Left open, the request kept a write lock on
+    # its session row, and a pooled connection, for its whole life, also across awaits
+    # (a Prometheus query, a connection test); the browser's other requests queued behind
+    # that lock until the pool ran dry. The endpoint's own work starts a new transaction.
+    db.commit()
     return Authenticated(user=user, session=row, token=token)
 
 

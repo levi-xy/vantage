@@ -9,7 +9,7 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
 from app.api.auth import SETUP_MARKER
-from app.api.deps import AdminDep, AuthDep
+from app.api.deps import AdminDep, AuthDep, DbDep
 from app.core import setup_code
 from app.core.auth import LoginRateLimiter, Passwords, csrf_token, session_id
 from app.core.config import Settings, normalize_database_url
@@ -51,6 +51,16 @@ def make_client(
     @app.post("/api/v1/_test/admin")
     def admin_only(auth: AdminDep) -> dict[str, str]:
         return {"user": auth.user.username}
+
+    # Issue #177: what a request still holds once authentication is done.
+    @app.get("/api/v1/_test/held")
+    async def held(auth: AuthDep, db: DbDep) -> dict[str, object]:
+        engine = app.state.engine
+        return {
+            "in_transaction": db.in_transaction(),
+            "pending_writes": bool(db.dirty or db.new or db.deleted),
+            "connections_checked_out": engine.pool.checkedout(),
+        }
 
     # https so the client sends Secure cookies back, like a browser would.
     # `peer` is the TCP peer address the app sees (request.client.host).
@@ -639,6 +649,30 @@ def test_activity_refreshes_last_seen(client: TestClient, db: Session) -> None:
     assert client.get("/api/v1/me").status_code == 200
     db.expire_all()
     assert db.scalars(select(UserSession)).one().last_seen_at > stale
+
+
+def test_authentication_holds_no_transaction_or_connection(client: TestClient, db: Session) -> None:
+    """Issue #177: the last_seen_at refresh used to stay uncommitted until the request
+    ended, so a request kept a write lock on its session row (and a pooled connection)
+    for its whole life, also across awaits; parallel requests of the same browser then
+    queued behind it until the pool ran dry."""
+    do_setup(client)
+    row = db.scalars(select(UserSession)).one()
+    stale = utcnow() - timedelta(minutes=30)
+    row.last_seen_at = stale
+    db.commit()
+
+    held = client.get("/api/v1/_test/held").json()
+    assert held == {
+        "in_transaction": False,
+        "pending_writes": False,
+        "connections_checked_out": 0,
+    }
+    # The refresh is already committed, visible to everyone else.
+    db.expire_all()
+    assert db.scalars(select(UserSession)).one().last_seen_at > stale
+    # And a fresh session (no refresh due) holds nothing either.
+    assert client.get("/api/v1/_test/held").json()["in_transaction"] is False
 
 
 # --- request hardening ---------------------------------------------------------------
