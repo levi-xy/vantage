@@ -57,7 +57,9 @@ def find_user(db: Session, username: str) -> User | None:
     typed exactly).
     """
     exact = db.scalar(select(User).where(User.username == username))
-    if exact is not None:
+    if exact is not None or not username.isascii():
+        # Stored names are ASCII; Python lowers some other letters to ASCII ones (the
+        # Kelvin sign to "k"), which must not reach an account.
         return exact
     found = db.scalars(
         select(User).where(func.lower(User.username) == username.lower()).limit(2)

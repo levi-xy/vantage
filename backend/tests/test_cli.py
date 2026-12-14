@@ -775,3 +775,10 @@ def test_reset_finds_the_user_in_any_case(cli: CliRunner, db: Session, db_url: s
     assert run.code == 0, run.err
     with make_client(db_url) as browser:
         login(browser, ADMIN, NEW_PASSWORD)
+
+
+def test_unlock_finds_the_user_in_any_case(cli: CliRunner, db: Session) -> None:
+    add_user(db, ADMIN, Role.ADMIN)
+    run = cli("unlock", ADMIN.upper())
+    assert run.code == 0, run.err
+    assert "cleared 0 failed login(s)" in run.out

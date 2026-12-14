@@ -364,6 +364,13 @@ def test_login_with_older_accounts_differing_only_in_case(client: TestClient, db
         assert r.status_code == 401
 
 
+def test_login_does_not_fold_other_letters_into_ascii(client: TestClient, db: Session) -> None:
+    add_user(db, "kevin", Role.VIEWER)
+    # The Kelvin sign lowers to "k" in Python, but it isn't the name "kevin".
+    r = client.post("/api/v1/auth/login", json={"username": "\u212aevin", "password": PASSWORD})
+    assert r.status_code == 401
+
+
 # --- rate limit ----------------------------------------------------------------------
 
 
