@@ -33,7 +33,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.alerts.selfcheck import SelfMonitor
+from app.alerts.selfcheck import SelfMonitor, write_alert
 from app.core import key_check
 from app.core.crypto import SecretBox
 from app.core.db import utcnow
@@ -78,6 +78,10 @@ class KeyMonitor:
         self._last_error: datetime | None = None
         # A system alert may be open from before a restart: resolve it on the first match.
         self._maybe_open = True
+        # Whether this mismatch's system alert is stored; a write that failed or timed out
+        # is tried again on the next check.
+        self._alert_stored = False
+        self._mismatch_since: datetime | None = None
         self._task: asyncio.Task[None] | None = None
 
     @property
@@ -128,10 +132,14 @@ class KeyMonitor:
                 log.warning("master key matches the stored secrets again: resuming")
                 await self._resume()
             if self._maybe_open:
-                self._monitor.resolve_alert(
-                    SystemKind.KEY_MISMATCH, "Master key matches the stored secrets again"
+                await write_alert(
+                    self._monitor.resolve_alert,
+                    SystemKind.KEY_MISMATCH,
+                    "Master key matches the stored secrets again",
                 )
                 self._maybe_open = False
+            self._alert_stored = False
+            self._mismatch_since = None
             return True
 
         first = self.mismatch is None
@@ -139,16 +147,21 @@ class KeyMonitor:
         self._monitor.key_mismatch = True
         self._maybe_open = True
         if first:
+            self._mismatch_since = now
             await self._pause()
             if result.counts:
                 log.error("master key mismatch: stored secrets %s", result.describe())
-            self._monitor.open_alert(
+        if not self._alert_stored:
+            # False = one is already open (from before a restart): stored either way.
+            await write_alert(
+                self._monitor.open_alert,
                 SystemKind.KEY_MISMATCH,
                 f"the master key doesn't match the stored secrets ({result.mismatch.value}); "
                 "polling and notifications are stopped",
-                since=now,
+                since=self._mismatch_since or now,
                 undeliverable=UNDELIVERABLE,
             )
+            self._alert_stored = True
         if self._last_error is None or now - self._last_error >= ERROR_REPEAT:
             log.error(_ERROR_LINE, result.mismatch.value)
             self._last_error = now
