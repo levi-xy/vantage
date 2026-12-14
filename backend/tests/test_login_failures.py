@@ -209,12 +209,11 @@ def test_successful_login_clears_failures(db_url: str, engine: Engine, db: Sessi
 def test_case_variant_counts_on_the_account(db_url: str, engine: Engine, db: Session) -> None:
     user = add_user(db, "viewer1", Role.VIEWER)
     with make_client(db_url) as client:
-        # Login compares names exactly, so a case variant fails even with the right
-        # password, but it counts on the account it resembles.
+        # Usernames ignore case: failures in any case count on the one account.
         for name in ("VIEWER1", "Viewer1", "vIEWER1", "VIEWer1"):
-            assert attempt(client, name, PASSWORD) == 401
+            assert attempt(client, name, WRONG) == 401
         assert rows(db, user.id) == USER_LIMIT - 1
-        assert attempt(client, "VIEWER1", PASSWORD) == 401
+        assert attempt(client, "VIEWER1", WRONG) == 401
         assert attempt(client, "viewer1", PASSWORD) == 429
     assert db.scalar(select(func.count()).select_from(LoginFailure)) == USER_LIMIT
 

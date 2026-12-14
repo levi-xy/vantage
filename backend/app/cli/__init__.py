@@ -241,13 +241,13 @@ class Context:
 
 
 def _find_user(db: Session, username: str) -> User | None:
-    # Exact match, like login (usernames are stored as typed and compared as is).
-    return db.scalar(select(User).where(User.username == username))
+    # Ignoring case, like login.
+    return users.find_user(db, username)
 
 
 def _no_such_user() -> CliError:
     # The typed name isn't repeated: a mistyped command may have a password there.
-    return CliError("no user with that username (usernames are case-sensitive; see list-users)")
+    return CliError("no user with that username (see list-users)")
 
 
 # --- commands ------------------------------------------------------------------------

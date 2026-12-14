@@ -2,10 +2,10 @@
 
 Both create users, set passwords and end sessions the same way, so the rules live here:
 
-* **Duplicate usernames** are refused case-insensitively ("Admin" and "admin" look
-  alike, and the login limiter counts a case variant on the existing account). Only a
-  real duplicate is reported as :class:`UsernameTaken`; any other integrity error is
-  raised as is.
+* **Usernames ignore case.** Duplicates are refused case-insensitively ("Admin" and
+  "admin" are one name), and :func:`find_user` finds an account by its name in any case
+  (login and the CLI). Names are stored and shown as typed. Only a real duplicate is
+  reported as :class:`UsernameTaken`; any other integrity error is raised as is.
 * **Setting a password** writes (and so locks) the user row *before* deleting sessions.
   A login only creates a session if it can update the row while the hash is still the
   one it verified (``app.api.auth.login``). So a login racing a reset either fails, or
@@ -47,6 +47,24 @@ def username_taken(db: Session, username: str) -> bool:
     """True if a user's name equals ``username`` ignoring case."""
     found = db.scalar(select(User.id).where(func.lower(User.username) == username.lower()).limit(1))
     return found is not None
+
+
+def find_user(db: Session, username: str) -> User | None:
+    """The account named ``username``, ignoring case.
+
+    An exact match wins. Accounts from before duplicates were refused may differ only
+    in case: a name that matches several of them, none exactly, finds none (it has to be
+    typed exactly).
+    """
+    exact = db.scalar(select(User).where(User.username == username))
+    if exact is not None or not username.isascii():
+        # Stored names are ASCII; Python lowers some other letters to ASCII ones (the
+        # Kelvin sign to "k"), which must not reach an account.
+        return exact
+    found = db.scalars(
+        select(User).where(func.lower(User.username) == username.lower()).limit(2)
+    ).all()
+    return found[0] if len(found) == 1 else None
 
 
 def add_user(db: Session, *, username: str, password_hash: str, role: Role) -> User:
