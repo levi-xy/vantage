@@ -615,7 +615,9 @@ class DeliveryDispatcher:
             outcome = await self._attempt(claim.config, claim.text)
         try:
             # Not `+= await`: that reads the total before the await and loses other sends'.
-            failed = await self._worker().run(self._finish, claim, outcome)
+            # Shielded: a stop must not drop the record of a message already sent (it
+            # would stay "sending" and go out again after the restart).
+            failed = await asyncio.shield(self._worker().run(self._finish, claim, outcome))
             self.failed_total += failed
         except Exception as exc:  # the rows stay "sending" and are released later
             log.warning("alert delivery bookkeeping failed (%s)", type(exc).__name__)

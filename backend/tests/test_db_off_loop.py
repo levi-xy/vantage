@@ -14,16 +14,20 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, event
+from sqlalchemy import Engine, event, select
 from sqlalchemy.orm import Session
 
 from app.alerts import selfcheck
+from app.alerts.key_monitor import KeyMonitor
 from app.alerts.selfcheck import SelfMonitor, Watchdog
 from app.collectors.hub import EventHub
+from app.core.crypto import SecretBox
 from app.core.db import make_session_factory
 from app.live.rates import LiveRates
+from app.models import AlertEvent, NotificationStatus, SystemKind
 from tests import test_alerts
 from tests.collectors.test_metrics_endpoint import auth, build
+from tests.conftest import TEST_MASTER_KEY
 from tests.test_alert_evaluator_states import World
 from tests.test_alerts import FakeProm
 from tests.test_delivery import (
@@ -34,15 +38,17 @@ from tests.test_delivery import (
     clock,
     make_dispatcher,
     network,
+    one,
     public_test_net,
     tg,
 )
 from tests.test_delivery import queue as queue_message
+from tests.test_key_check import mismatched
 from tests.test_live_rates import setup
 
 # Fixtures of the modules the harnesses come from.
 db, prom = test_alerts.db, test_alerts.prom
-__all__ = ["clock", "network", "public_test_net", "setup", "tg"]
+__all__ = ["clock", "mismatched", "network", "public_test_net", "setup", "tg"]
 
 
 class SqlLog:
@@ -168,3 +174,72 @@ async def test_watchdog_restarts_even_when_the_alert_write_hangs(
         assert monitor.stalled_at is not None
     finally:
         release.set()
+
+
+async def test_a_stop_keeps_the_record_of_a_sent_message(
+    engine: Engine, db: Session, network: FakeNetwork, tg: FakeTelegram, clock: Clock
+) -> None:
+    """Its bookkeeping queued behind another database call when the dispatcher stops:
+    it still runs, so the message isn't sent again after the restart."""
+    cid = add_channel(db)
+    queue_message(db, clock, [cid], "FIRING: x")
+    d = make_dispatcher(engine, network, clock)
+    claims = await d._worker().run(d._claim, 1)
+    gate = threading.Event()
+    busy = asyncio.ensure_future(d._worker().run(gate.wait, 5))  # the thread is busy
+    send = asyncio.create_task(d._send(claims[0]))
+    await tg.wait_for_calls(1)
+    await asyncio.sleep(0.05)  # sent; its bookkeeping waits behind `busy`
+    send.cancel()  # what stop() does
+    await asyncio.gather(send, return_exceptions=True)
+    gate.set()
+    await busy
+    await d._worker().run(lambda: None)  # everything queued before has run
+    db.expire_all()
+    assert one(db).status == NotificationStatus.DELIVERED
+
+
+async def test_evaluator_stop_forgets_open_alerts(
+    engine: Engine, db: Session, prom: FakeProm
+) -> None:
+    """A stopped tick may have stored a change without updating memory: after a stop,
+    open alerts are read again from the database."""
+    w = World(engine, db, prom)
+    w.value(90)
+    await w.tick()
+    assert w.ev._open  # firing, in memory
+    await w.ev.stop()
+    assert w.ev._open == {}
+
+
+async def test_key_mismatch_alert_is_written_again_after_a_failed_write(
+    engine: Engine, mismatched: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions = make_session_factory(engine)
+    monitor = SelfMonitor(session_factory=sessions, hub=EventHub())
+    real = monitor.open_alert
+    fails = [True]
+
+    def flaky(*args: Any, **kwargs: Any) -> bool:
+        if fails.pop(0) if fails else False:
+            raise TimeoutError  # the first write doesn't finish
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(monitor, "open_alert", flaky)
+
+    async def nothing() -> None:
+        return None
+
+    keys = KeyMonitor(
+        session_factory=sessions,
+        secret_box=SecretBox(TEST_MASTER_KEY),
+        monitor=monitor,
+        pause=nothing,
+        resume=nothing,
+    )
+    with pytest.raises(TimeoutError):
+        await keys.check()
+    assert not await keys.check()  # tried again
+    with sessions() as session:
+        (stored,) = session.scalars(select(AlertEvent))
+        assert stored.system_kind == SystemKind.KEY_MISMATCH

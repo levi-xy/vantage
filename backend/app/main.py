@@ -83,6 +83,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.event_hub.bind(asyncio.get_running_loop())
         # The heartbeat and the maintenance lock (P0-6) come first: with a lock nothing
         # starts until it is gone. Then the master key check (P0-6): in key_mismatch mode
         # polling, live rates and delivery don't start (the key monitor starts them once

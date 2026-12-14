@@ -71,6 +71,10 @@ class EventHub:
         # from other threads to it, since the queues aren't thread-safe.
         self._loop: asyncio.AbstractEventLoop | None = None
 
+    def bind(self, loop: asyncio.AbstractEventLoop) -> None:
+        """The loop the sockets run on (at startup, before any thread publishes)."""
+        self._loop = loop
+
     def subscribe(self, key: str | None = None) -> Subscriber | None:
         """A new subscriber, or None when too many sockets are open, in total or for
         ``key`` (the session id of the socket)."""

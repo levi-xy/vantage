@@ -356,6 +356,12 @@ class AlertEvaluator:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
             self._task = None
+        self._forget_open()
+
+    def _forget_open(self) -> None:
+        """A stopped tick may have stored a change without updating memory: open alerts
+        are read again from the database (RECOVERING counts start over, as on a restart)."""
+        self._open = {}
 
     async def restart(self) -> None:
         """Cancel the (hung or dead) loop and start a new one (the watchdog)."""
@@ -365,6 +371,7 @@ class AlertEvaluator:
             # A task stuck past cancellation is abandoned, not awaited forever.
             await asyncio.wait({task}, timeout=RESTART_GRACE_SECONDS)
         self._slots = None  # a cancelled query may still hold a slot
+        self._forget_open()
         # A call stuck in the database keeps its thread: the new loop gets a new one.
         if self._db is not None:
             self._db.close()
@@ -942,6 +949,11 @@ class AlertEvaluator:
             if not await self._worker().run(self._store, rule, row, after, notices, obs.now):
                 self._open.pop(key, None)  # closed meanwhile (an admin, a rule edit)
                 return
+            # Another rule's instance-down alert may have folded this NO DATA message
+            # while the write ran: keep that.
+            latest = self._open.get(key)
+            if after.state == "no_data" and latest is not None and latest.no_data_sent:
+                after = replace(after, no_data_sent=True)
         self._open[key] = after
 
     def _no_data_sent(self, event_id: int, since: datetime, db: Session | None = None) -> bool:
