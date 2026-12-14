@@ -345,6 +345,25 @@ def test_login_rehashes_outdated_hash(client: TestClient, db: Session) -> None:
     assert not FAST_HASHER.check_needs_rehash(after.password_hash)
 
 
+def test_login_ignores_the_case_of_the_username(client: TestClient, db: Session) -> None:
+    add_user(db, "Viewer1", Role.VIEWER)
+    for name in ("Viewer1", "viewer1", "VIEWER1"):
+        me = login(client, name)
+        assert me["username"] == "Viewer1"  # shown as stored
+
+
+def test_login_with_older_accounts_differing_only_in_case(client: TestClient, db: Session) -> None:
+    """Accounts from before duplicates were refused: an exact name logs in as that
+    account; a name matching several, none exactly, logs in as none."""
+    add_user(db, "ops", Role.VIEWER, password="example-password-ops")
+    add_user(db, "OPS", Role.VIEWER, password="example-password-OPS")
+    assert login(client, "ops", "example-password-ops")["username"] == "ops"
+    assert login(client, "OPS", "example-password-OPS")["username"] == "OPS"
+    for password in ("example-password-ops", "example-password-OPS"):
+        r = client.post("/api/v1/auth/login", json={"username": "Ops", "password": password})
+        assert r.status_code == 401
+
+
 # --- rate limit ----------------------------------------------------------------------
 
 

@@ -183,10 +183,10 @@ def test_reset_with_password_stdin(cli: CliRunner, db: Session, db_url: str) -> 
 def test_reset_unknown_user(cli: CliRunner, db: Session) -> None:
     add_user(db, ADMIN, Role.ADMIN)
     prompt = Prompt(NEW_PASSWORD, NEW_PASSWORD)
-    run = cli("reset-password", "Admin", prompt=prompt)
+    run = cli("reset-password", "nobody", prompt=prompt)
     assert run.code == 1
     assert "no user with that username" in run.err
-    assert "Admin" not in run.err  # the typed text isn't repeated
+    assert "nobody" not in run.err  # the typed text isn't repeated
     assert prompt.prompts == []  # not asked for a password at all
     assert audit_rows(db) == []
 
@@ -706,10 +706,10 @@ def test_unlock_user_that_is_not_locked(cli: CliRunner, db: Session) -> None:
 
 def test_unlock_unknown_user(cli: CliRunner, db: Session) -> None:
     add_user(db, ADMIN, Role.ADMIN)
-    run = cli("unlock", "Admin")
+    run = cli("unlock", "nobody")
     assert run.code == 1
     assert "no user with that username" in run.err
-    assert "Admin" not in run.err
+    assert "nobody" not in run.err
     assert audit_rows(db) == []
 
 
@@ -767,3 +767,11 @@ def test_setup_code_refused_once_a_user_exists(cli: CliRunner, db: Session) -> N
     db.expire_all()
     assert db.get(Setting, setup_code.SETUP_CODE_KEY) is None
     assert not [r for r in audit_rows(db) if r.target_type == "setup_code"]
+
+
+def test_reset_finds_the_user_in_any_case(cli: CliRunner, db: Session, db_url: str) -> None:
+    add_user(db, ADMIN, Role.ADMIN)
+    run = cli("reset-password", ADMIN.upper(), prompt=Prompt(NEW_PASSWORD, NEW_PASSWORD))
+    assert run.code == 0, run.err
+    with make_client(db_url) as browser:
+        login(browser, ADMIN, NEW_PASSWORD)

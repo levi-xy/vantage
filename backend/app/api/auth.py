@@ -29,7 +29,7 @@ from app.core.auth import LoginRateLimiter, Passwords, csrf_token, new_session_t
 from app.core.config import Settings
 from app.core.db import utcnow
 from app.core.login_failures import UserLoginFailures
-from app.core.users import SETUP_MARKER, setup_open
+from app.core.users import SETUP_MARKER, find_user, setup_open
 from app.models import AuditLog, Role, Setting, User, UserSession
 
 router = APIRouter()
@@ -289,11 +289,11 @@ def login(
     # `client` is the real client behind a trusted proxy (VANTAGE_TRUSTED_PROXIES), else
     # the TCP peer; an IPv6 client is its /64.
     client_key = f"client:{client}"
-    user = db.scalar(select(User).where(User.username == body.username))
-    # Whose failure counter this attempt counts on. Login compares usernames exactly, but
-    # a name that differs only in case counts on that account too, as the old lowercased
-    # in-memory key did: otherwise "ADMIN" would answer 401 while "admin" is locked, and
-    # how case variants behave would tell existing usernames from unknown ones.
+    # Usernames ignore case: "Admin" logs in as "admin" (app.core.users.find_user).
+    user = find_user(db, body.username)
+    # Whose failure counter this attempt counts on. A name that matches several older
+    # accounts differing only in case finds no user, but still counts on one of them, so
+    # how case variants behave can't tell existing usernames from unknown ones.
     counted_id = user.id if user is not None else _case_variant_id(db, body.username)
     # In memory: the client, and a username that matches no account. An account's
     # counter is in the database (app.core.login_failures), so junk usernames can't

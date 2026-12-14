@@ -375,7 +375,7 @@ If the web app and the server come from different builds (different commits), a 
 
 ### How do I add a user?
 
-**Settings → Users**: enter a **Username**, a **New password** (typed twice) and a **Role**, **Viewer (read only)** or **Admin**, and press **Add user**. For each user you can **Make admin** / **Make viewer**, **Reset password** (ends that user's sessions) and **Delete**. The last admin can't be demoted or deleted, and you can't delete your own account.
+**Settings → Users**: enter a **Username**, a **New password** (typed twice) and a **Role**, **Viewer (read only)** or **Admin**, and press **Add user**. For each user you can **Make admin** / **Make viewer**, **Reset password** (ends that user's sessions) and **Delete**. The last admin can't be demoted or deleted, and you can't delete your own account. Usernames ignore case: `Admin` and `admin` are the same name, so you can log in with either.
 
 ### How do I change my password?
 

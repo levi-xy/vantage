@@ -2,6 +2,10 @@
 
 All notable changes, newest first. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version (0.2) may change behaviour, and its notes say how to upgrade.
 
+## Unreleased
+
+- **Behaviour change:** usernames ignore case when logging in and in the admin CLI (`reset-password`, `unlock`): `Admin` logs in as `admin`. Names are still stored and shown as typed, and a name that differs from an existing one only in case was already refused. Only installs that still have two accounts differing only in case (created before 0.1.0) see a difference: each logs in with its name typed exactly, and any other spelling logs in as neither. Nothing to change on upgrade.
+
 <a id="v0.2.1"></a>
 
 ## 0.2.1 (2026-12-08)
