@@ -58,7 +58,7 @@ from app.alerts.channels import (
     load_config,
 )
 from app.core.crypto import DecryptionError, SecretBox
-from app.core.db import utcnow
+from app.core.db import DbWorker, utcnow
 from app.models import (
     AlertEvent,
     AlertNotification,
@@ -88,6 +88,8 @@ BACKOFF_SECONDS = (10, 30, 60, 120, 300)
 MAX_WAIT_SECONDS = 600
 # A row still "sending" this long after its claim lost its sender (it went back to pending).
 STALE_CLAIM = timedelta(minutes=5)
+# How long /metrics waits for the count of unfinished messages.
+COUNT_TIMEOUT_SECONDS = 5.0
 # Undelivered this long: the UI shows a banner.
 STUCK_AFTER = timedelta(minutes=15)
 # A failed row keeps the banner up this long after it failed.
@@ -405,16 +407,22 @@ class DeliveryDispatcher:
         self._task: asyncio.Task[None] | None = None
         # Rows that ended ``failed`` since this process started (a Prometheus counter).
         self.failed_total = 0
+        # Unfinished rows at the last count (``refresh_pending``, before each scrape);
+        # None until one succeeded.
+        self.pending: int | None = None
+        # The thread every database call of the dispatcher runs on (never the loop).
+        self._db: DbWorker | None = None
 
     # lifecycle
 
     def start(self) -> None:
         if self._task is None:
-            try:
-                self.recover()
-            except Exception as exc:
-                log.warning("alert delivery recovery failed (%s)", type(exc).__name__)
             self._task = asyncio.create_task(self._run(), name="vantage-alert-delivery")
+
+    def _worker(self) -> DbWorker:
+        if self._db is None:
+            self._db = DbWorker("vantage-delivery-db")
+        return self._db
 
     async def stop(self) -> None:
         tasks = [t for t in (self._task, *self._in_flight) if t is not None]
@@ -439,20 +447,24 @@ class DeliveryDispatcher:
         return n
 
     async def _run(self) -> None:
+        try:
+            await self._worker().run(self.recover)
+        except Exception as exc:
+            log.warning("alert delivery recovery failed (%s)", type(exc).__name__)
         while True:
             self._wake.clear()
             try:
-                self._fill()
+                await self._fill()
             except Exception as exc:  # never let one bad pass stop the loop
                 log.warning("alert delivery pass failed (%s)", type(exc).__name__)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), self._poll)
 
-    def _fill(self) -> None:
+    async def _fill(self) -> None:
         free = self._max_in_flight - len(self._in_flight)
         if free <= 0:
             return
-        for claim in self._claim(free):
+        for claim in await self._worker().run(self._claim, free):
             task = asyncio.create_task(self._send(claim), name="vantage-alert-send")
             self._in_flight.add(task)
             task.add_done_callback(self._done)
@@ -464,7 +476,7 @@ class DeliveryDispatcher:
     async def run_once(self) -> int:
         """Claim what is due and send it, waiting for the sends (tests, drills).
         Returns the number of messages attempted."""
-        claims = self._claim(self._max_in_flight - len(self._in_flight))
+        claims = await self._worker().run(self._claim, self._max_in_flight - len(self._in_flight))
         await asyncio.gather(*(self._send(c) for c in claims))
         return len(claims)
 
@@ -602,7 +614,9 @@ class DeliveryDispatcher:
         else:
             outcome = await self._attempt(claim.config, claim.text)
         try:
-            self._finish(claim, outcome)
+            # Not `+= await`: that reads the total before the await and loses other sends'.
+            failed = await self._worker().run(self._finish, claim, outcome)
+            self.failed_total += failed
         except Exception as exc:  # the rows stay "sending" and are released later
             log.warning("alert delivery bookkeeping failed (%s)", type(exc).__name__)
 
@@ -620,7 +634,8 @@ class DeliveryDispatcher:
             return _Outcome("internal")
         return _Outcome()
 
-    def _finish(self, claim: _Claim, outcome: _Outcome) -> None:
+    def _finish(self, claim: _Claim, outcome: _Outcome) -> int:
+        """Record the outcome (the database thread). Returns how many rows ended failed."""
         now = self._clock()
         mine = (N.claim_token == claim.token) & (N.status == Status.SENDING)
         with self._sessions() as db:
@@ -646,7 +661,7 @@ class DeliveryDispatcher:
                     _ids(claim.row_ids),
                     attempts,
                 )
-                return
+                return 0
 
             log.warning(
                 "alert notification to channel %s failed: %s", claim.channel_id, outcome.kind
@@ -674,7 +689,7 @@ class DeliveryDispatcher:
                 )
             failed += settle_overflow(db, claim.row_ids, now)
             db.commit()
-            self.failed_total += failed
+            return failed
 
     @staticmethod
     def _fail(db: Session, condition: object, kind: str | None, now: datetime) -> int:
@@ -691,6 +706,17 @@ class DeliveryDispatcher:
     def pending_count(self) -> int:
         with self._sessions() as db:
             return int(db.scalar(select(func.count()).where(N.status.in_(UNFINISHED))) or 0)
+
+    async def refresh_pending(self) -> None:
+        """Count the unfinished rows for ``/metrics``, off the event loop and within
+        :data:`COUNT_TIMEOUT_SECONDS`; on failure the gauge has no sample."""
+        try:
+            self.pending = await asyncio.wait_for(
+                asyncio.to_thread(self.pending_count), COUNT_TIMEOUT_SECONDS
+            )
+        except Exception as exc:  # a scrape must not fail because the database hiccuped
+            self.pending = None
+            log.warning("counting queued alert notifications failed (%s)", type(exc).__name__)
 
 
 def _ids(ids: Sequence[int]) -> str:
@@ -710,10 +736,10 @@ class DeliveryCollector(Collector):
             "vantage_alert_notifications_pending",
             "Alert notifications queued or being sent.",
         )
-        try:
-            pending.add_metric([], float(self._dispatcher.pending_count()))
-        except Exception as exc:  # a scrape must not fail because the database hiccuped
-            log.warning("counting queued alert notifications failed (%s)", type(exc).__name__)
+        # Counted by ``refresh_pending`` before the scrape: collect never reads the
+        # database, it runs on the event loop.
+        if self._dispatcher.pending is not None:
+            pending.add_metric([], float(self._dispatcher.pending))
         failed = CounterMetricFamily(
             "vantage_alert_notifications_failed",
             "Alert notifications that ended failed since the backend started.",

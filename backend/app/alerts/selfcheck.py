@@ -42,7 +42,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -72,6 +72,8 @@ METRICS_STALE_AFTER = timedelta(minutes=2)
 # The evaluator is stalled after this many intervals without a finished tick.
 STALL_INTERVALS = 3
 WATCHDOG_SECONDS = 15.0
+# The watchdog's and key monitor's system alert writes give up waiting after this long.
+WRITE_TIMEOUT_SECONDS = 10.0
 # How long a cancelled, hung evaluator task gets to finish before it is abandoned.
 RESTART_GRACE_SECONDS = 5.0
 # /healthz counts stuck notifications at most this often (it is unauthenticated).
@@ -428,8 +430,10 @@ class Watchdog:
     Stalled (no progress for 3 intervals: hung or crashed; a slow tick whose queries
     keep finishing isn't stalled): the system alert "Alert evaluation
     stopped" fires and the evaluator task is restarted, once. The next finished tick
-    resolves it and re-arms the restart. A tick blocked in synchronous code blocks the
-    whole event loop, this watchdog included; only ``/healthz`` from outside sees that.
+    resolves it and re-arms the restart. The evaluator's database calls run on its own
+    thread, so a tick stuck in the database stalls only the evaluator: the restart gives
+    it a new thread. The watchdog's own writes run off the loop with a time limit, and a
+    stuck write never holds back the restart.
     """
 
     def __init__(
@@ -472,25 +476,40 @@ class Watchdog:
             last = monitor.last_tick
             if last is not None and last > monitor.stalled_at:  # ticking again
                 monitor.stalled_at = None
-                monitor.resolve_alert(
-                    SystemKind.EVALUATOR_STALLED, "Alert evaluation running again"
+                await write_alert(
+                    monitor.resolve_alert,
+                    SystemKind.EVALUATOR_STALLED,
+                    "Alert evaluation running again",
                 )
                 self._maybe_open = False
             return
         if monitor.stalled(now):
             monitor.stalled_at = now
             since = monitor.last_tick or now
-            monitor.open_alert(
-                SystemKind.EVALUATOR_STALLED,
-                f"no alert rule checked since {hhmm(since)}; restarting the evaluator",
-                since=since,
-            )
             self._maybe_open = True
             log.warning("alert evaluator stalled: restarting it")
-            await self._restart()
+            try:
+                await write_alert(
+                    monitor.open_alert,
+                    SystemKind.EVALUATOR_STALLED,
+                    f"no alert rule checked since {hhmm(since)}; restarting the evaluator",
+                    since=since,
+                )
+            finally:
+                await self._restart()
             return
         # Not stalled: close one left open (e.g. before a restart), once a tick has
         # really finished.
         if self._maybe_open and monitor.last_tick is not None:
-            monitor.resolve_alert(SystemKind.EVALUATOR_STALLED, "Alert evaluation running again")
+            await write_alert(
+                monitor.resolve_alert,
+                SystemKind.EVALUATOR_STALLED,
+                "Alert evaluation running again",
+            )
             self._maybe_open = False
+
+
+async def write_alert(fn: Callable[..., bool], *args: Any, **kwargs: Any) -> bool:
+    """A system alert write, off the event loop and under :data:`WRITE_TIMEOUT_SECONDS`
+    (a write stuck in the database is left to finish on its thread)."""
+    return await asyncio.wait_for(asyncio.to_thread(fn, *args, **kwargs), WRITE_TIMEOUT_SECONDS)

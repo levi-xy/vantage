@@ -690,14 +690,18 @@ async def test_deleted_channel_cancels_its_pending_rows(
     assert await make_dispatcher(engine, network, clock).run_once() == 0
 
 
-def test_metrics_report_pending_and_failed(engine: Engine, db: Session, clock: Clock) -> None:
+async def test_metrics_report_pending_and_failed(engine: Engine, db: Session, clock: Clock) -> None:
     cid = add_channel(db)
     queue(db, clock, [cid], "FIRING: x")
     d = DeliveryDispatcher(
         session_factory=make_session_factory(engine), secret_box=SecretBox(TEST_MASTER_KEY)
     )
     d.failed_total = 2
-    got = {m.name: m.samples[0].value for m in DeliveryCollector(d).collect()}
+    collector = DeliveryCollector(d)
+    # No count yet: no pending sample (collect itself never reads the database).
+    assert next(m.samples for m in collector.collect()) == []
+    await d.refresh_pending()
+    got = {m.name: m.samples[0].value for m in collector.collect()}
     assert got == {
         "vantage_alert_notifications_pending": 1.0,
         "vantage_alert_notifications_failed": 2.0,

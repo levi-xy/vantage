@@ -106,7 +106,7 @@ from app.alerts.selfcheck import (
 )
 from app.collectors.hub import EventHub, Message
 from app.collectors.store import LAST_SUCCESS
-from app.core.db import utcnow
+from app.core.db import DbWorker, utcnow
 from app.models import (
     OPEN_STATES,
     AlertEvent,
@@ -340,6 +340,8 @@ class AlertEvaluator:
         self._task: asyncio.Task[None] | None = None
         self._started_at: datetime | None = None
         self._slots: asyncio.Semaphore | None = None
+        # The thread every database call of the evaluator runs on (never the loop).
+        self._db: DbWorker | None = None
 
     # --- lifecycle ---------------------------------------------------------------------
 
@@ -363,7 +365,16 @@ class AlertEvaluator:
             # A task stuck past cancellation is abandoned, not awaited forever.
             await asyncio.wait({task}, timeout=RESTART_GRACE_SECONDS)
         self._slots = None  # a cancelled query may still hold a slot
+        # A call stuck in the database keeps its thread: the new loop gets a new one.
+        if self._db is not None:
+            self._db.close()
+            self._db = None
         self.start()
+
+    def _worker(self) -> DbWorker:
+        if self._db is None:
+            self._db = DbWorker("vantage-evaluator-db")
+        return self._db
 
     async def _run(self) -> None:
         while True:
@@ -398,7 +409,7 @@ class AlertEvaluator:
             raise
         self.monitor.tick_finished(self._clock())
 
-    async def _tick(self) -> None:
+    def _load(self) -> tuple[list[AlertRule], list[AlertEvent]]:
         with self._sessions() as db:
             rules = list(
                 db.scalars(
@@ -409,6 +420,11 @@ class AlertEvaluator:
             )
             rows = list(db.scalars(select(AlertEvent).where(AlertEvent.state.in_(OPEN_STATES))))
             db.expunge_all()
+        return rules, rows
+
+    async def _tick(self) -> None:
+        worker = self._worker()
+        rules, rows = await worker.run(self._load)
         system_open = {e.system_kind for e in rows if e.source == EventSource.SYSTEM}
         rows = [e for e in rows if e.source != EventSource.SYSTEM]
         active = {r.id for r in rules}
@@ -428,7 +444,7 @@ class AlertEvaluator:
             else:
                 orphans.append(e.id)
         if orphans:  # safety net: the API closes these when it disables or deletes a rule
-            self._close_orphans(orphans)
+            await worker.run(self._close_orphans, orphans)
         self._pending = {k: v for k, v in self._pending.items() if k[0] in active}
         self._open = {k: v for k, v in self._open.items() if k[1] in open_by_rule.get(k[0], {})}
         self._seen = {k: v for k, v in self._seen.items() if k in active}
@@ -468,7 +484,9 @@ class AlertEvaluator:
                 if row.no_data_reason == reason.value
             ]
         carriers = (
-            self._carrier_channels(SystemKind.METRICS_NOT_COLLECTED) if metrics_down else set()
+            await worker.run(self._carrier_channels, SystemKind.METRICS_NOT_COLLECTED)
+            if metrics_down
+            else set()
         )
 
         fleet = await self._fleet()
@@ -485,8 +503,9 @@ class AlertEvaluator:
 
         # Rules run side by side; _query keeps at most MAX_CONCURRENT_QUERIES in flight.
         await asyncio.gather(*(evaluate(rule) for rule in rules))
+        recovering = {k for k, v in self._open.items() if v.recovering}
         for kind, affected in ending.items():
-            self._end_shared(kind, affected, now)
+            await worker.run(self._end_shared, kind, affected, recovering, now)
 
     # --- shared causes (P0-4) ----------------------------------------------------------------
 
@@ -521,8 +540,8 @@ class AlertEvaluator:
                 f"since {hhmm(since)}. {plural(alerts, 'open alert')} and "
                 f"{plural(len(rules), 'rule')} can't be checked"
             )
-            self.monitor.open_alert(kind, detail, since=since)
-        carriers = self._carrier_channels(kind)
+            await self._worker().run(self.monitor.open_alert, kind, detail, since=since)
+        carriers = await self._worker().run(self._carrier_channels, kind)
         for rule in rules:
             obs = sm.Observation(
                 now=now,
@@ -571,13 +590,19 @@ class AlertEvaluator:
                 f"({METRICS_REASON_TEXT[self.monitor.metrics_reason()]}). "
                 f"{plural(alerts, 'open alert')} on polled devices can't be checked"
             )
-            self.monitor.open_alert(kind, detail, since=since)
+            await self._worker().run(self.monitor.open_alert, kind, detail, since=since)
         return down
 
     def _end_shared(
-        self, kind: SystemKind, affected: list[tuple[int, str, int]], now: datetime
+        self,
+        kind: SystemKind,
+        affected: list[tuple[int, str, int]],
+        recovering_keys: set[tuple[int, str]],
+        now: datetime,
     ) -> None:
-        """Resolve a shared cause's system alert, counting what became of its alerts."""
+        """Resolve a shared cause's system alert, counting what became of its alerts
+        (``recovering_keys``: the alerts counting clean checks, from memory). Runs on the
+        database thread."""
         firing = recovering = no_data = 0
         with self._sessions() as db:
             event = SelfMonitor.open_event(db, kind)
@@ -586,10 +611,9 @@ class AlertEvaluator:
             since = event.started_at
             for rule_id, fp, event_id in affected:
                 state = db.scalar(select(AlertEvent.state).where(AlertEvent.id == event_id))
-                memory = self._open.get((rule_id, fp))
                 if state == AlertState.FIRING:
                     firing += 1
-                elif state == AlertState.RESOLVED or (memory is not None and memory.recovering):
+                elif state == AlertState.RESOLVED or (rule_id, fp) in recovering_keys:
                     recovering += 1
                 elif state == AlertState.NO_DATA:
                     no_data += 1
@@ -867,10 +891,10 @@ class AlertEvaluator:
         if legacy is not None and query_ok:
             free = [fp for fp in current if fp not in open_rows]
             if len(free) == 1:  # unambiguous: the old event belongs to this series
-                self._adopt_legacy(legacy.id, free[0], current[free[0]])
+                await self._worker().run(self._adopt_legacy, legacy.id, free[0], current[free[0]])
                 open_rows = {**open_rows, free[0]: legacy}
             elif len(free) > 1:  # can't tell which device it was: close quietly
-                self._retire_legacy(legacy.id)
+                await self._worker().run(self._retire_legacy, legacy.id)
 
         # Pending timers keep running while an event is open, so a series whose event an
         # admin or a rule edit closes is counted from the close (see _open_event).
@@ -894,7 +918,7 @@ class AlertEvaluator:
                 state="firing",
                 state_since=row.state_since,
                 last_value_at=obs.now,
-                no_data_sent=self._no_data_sent(row.id, row.state_since),
+                no_data_sent=await self._worker().run(self._no_data_sent, row.id, row.state_since),
             )
         before = replace(
             memory,
@@ -906,7 +930,7 @@ class AlertEvaluator:
         after, notices = sm.step_open(before, obs)
         if after is None:
             self._open.pop(key, None)
-            await self._resolve(row.id, rule.channel_ids)
+            await self._worker().run(self._resolve, row.id, rule.channel_ids)
             return
         changed = (
             after.state != before.state
@@ -915,7 +939,7 @@ class AlertEvaluator:
             or after.reminder_sent_at != before.reminder_sent_at
         )
         if changed or notices:
-            if not self._store(rule, row, after, notices, obs.now):
+            if not await self._worker().run(self._store, rule, row, after, notices, obs.now):
                 self._open.pop(key, None)  # closed meanwhile (an admin, a rule edit)
                 return
         self._open[key] = after
@@ -1119,10 +1143,16 @@ class AlertEvaluator:
                 db.flush()
 
     def _fold_waiting(
-        self, db: Session, rule: AlertRule, event: AlertEvent, now: datetime
+        self,
+        db: Session,
+        rule: AlertRule,
+        event: AlertEvent,
+        sent: set[tuple[int, str]],
+        now: datetime,
     ) -> list[tuple[int, str]]:
         """An instance-down event just opened: fold the device's other alerts already in
-        NO DATA (their message not queued yet) into its message. Returns their keys."""
+        NO DATA (their message not queued yet) into its message. Returns their keys.
+        ``sent``: the alerts whose NO DATA message memory says was queued."""
         if event.instance_id is None or not promql.is_instance_down(rule.expr):
             return []
         waiting = db.execute(
@@ -1140,11 +1170,8 @@ class AlertEvaluator:
         folded: list[tuple[int, str]] = []
         for other, other_rule in waiting:
             key = (other_rule.id, other.fingerprint)
-            memory = self._open.get(key)
             since = other.state_since or other.started_at
-            if (memory is not None and memory.no_data_sent) or self._no_data_sent(
-                other.id, since, db
-            ):
+            if key in sent or self._no_data_sent(other.id, since, db):
                 continue
             reason = _reason(other.no_data_reason)
             words = NO_DATA_WORDS.get(reason, "no data") if reason else "no data"
@@ -1207,6 +1234,40 @@ class AlertEvaluator:
         now: datetime,
         fleet: _Fleet | None,
     ) -> None:
+        sent = {k for k, v in self._open.items() if v.no_data_sent}
+        opened, recount = await self._worker().run(
+            self._insert_event, rule, fp, series, pending, sent, now
+        )
+        if recount is not None:
+            self._pending[(rule.id, fp)] = recount
+        if opened is None:
+            return
+        folded, message = opened
+        for key in folded:  # their NO DATA message is queued (folded): not again
+            if key in self._open:
+                self._open[key] = replace(self._open[key], no_data_sent=True)
+        source = self._source(series.labels, fleet, now)
+        self._open[(rule.id, fp)] = sm.OpenAlert(
+            state="firing",
+            state_since=now,
+            ref_ts=source.ts if source.kind == "fresh" else None,
+            last_value_at=now,
+        )
+        self._hub.publish(message)
+
+    def _insert_event(
+        self,
+        rule: AlertRule,
+        fp: str,
+        series: Series,
+        pending: sm.Pending,
+        sent: set[tuple[int, str]],
+        now: datetime,
+    ) -> tuple[tuple[list[tuple[int, str]], Message] | None, sm.Pending | None]:
+        """Store the FIRING event and queue its messages (the database thread). Returns
+        (the folded alerts' keys and the live push, or None when nothing opened) and the
+        pending timer to keep when a close restarted its count (else None)."""
+        recount: sm.Pending | None = None
         with self._sessions() as db:
             current = db.get(AlertRule, rule.id)
             if (
@@ -1215,7 +1276,7 @@ class AlertEvaluator:
                 or not current.enabled
                 or current.deleted_at is not None
             ):
-                return  # edited while the query ran: the next tick re-evaluates it
+                return None, None  # edited while the query ran: the next tick re-evaluates
             # Closed by hand or by a rule edit after it started pending: count again from
             # the close. Covers edits that land between two ticks (disable then enable,
             # scope X then back), which leave the in-memory timer in place.
@@ -1228,11 +1289,11 @@ class AlertEvaluator:
             )
             if closed_at is not None and closed_at > pending.started_at:
                 since_close = max(0.0, (now - closed_at).total_seconds())
-                self._pending[(rule.id, fp)] = replace(
+                recount = replace(
                     pending, started_at=closed_at, elapsed=min(pending.elapsed, since_close)
                 )
                 if since_close < rule.for_seconds:
-                    return
+                    return None, recount
             stored = alert_labels.stored_labels(series.labels)
             event = AlertEvent(
                 rule_id=rule.id,
@@ -1251,7 +1312,7 @@ class AlertEvaluator:
                 db.flush()
             except IntegrityError:  # already open (another writer): nothing to announce
                 db.rollback()
-                return
+                return None, recount
             enqueue(
                 db,
                 channel_ids=list(rule.channel_ids),
@@ -1260,26 +1321,16 @@ class AlertEvaluator:
                 event_id=event.id,
                 now=now,
             )
-            folded = self._fold_waiting(db, rule, event, now)
+            folded = self._fold_waiting(db, rule, event, sent, now)
             try:
                 db.commit()
             except IntegrityError:
                 db.rollback()
-                return
+                return None, recount
             message = event_message(event)
-        for key in folded:  # their NO DATA message is queued (folded): not again
-            if key in self._open:
-                self._open[key] = replace(self._open[key], no_data_sent=True)
-        source = self._source(series.labels, fleet, now)
-        self._open[(rule.id, fp)] = sm.OpenAlert(
-            state="firing",
-            state_since=now,
-            ref_ts=source.ts if source.kind == "fresh" else None,
-            last_value_at=now,
-        )
-        self._hub.publish(message)
+        return (folded, message), recount
 
-    async def _resolve(self, event_id: int, channel_ids: list[int]) -> None:
+    def _resolve(self, event_id: int, channel_ids: list[int]) -> None:
         with self._sessions() as db:
             event = db.get(AlertEvent, event_id)
             if event is None:

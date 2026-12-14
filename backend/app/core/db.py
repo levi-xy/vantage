@@ -1,8 +1,12 @@
 """Database engine, sessions and the declarative base shared by all models."""
 
-from collections.abc import Iterator
+import asyncio
+import contextvars
+import functools
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
-from typing import Any, ClassVar
+from typing import Any, ClassVar, ParamSpec, TypeVar
 
 from sqlalchemy import JSON, DateTime, Engine, MetaData, create_engine, event
 from sqlalchemy.engine import Dialect
@@ -85,3 +89,34 @@ def session_scope(factory: sessionmaker[Session]) -> Iterator[Session]:
         except Exception:
             session.rollback()
             raise
+
+
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
+
+
+class DbWorker:
+    """One thread for a background task's database work.
+
+    SQLAlchemy calls block. Made on the event loop, a slow or locked database (a full
+    connection pool, a row lock, SQLite's busy wait) freezes every request and task with
+    it, ``/healthz/live`` included. Background tasks run their database work here
+    instead: one thread per task, so its calls still run one at a time and in order, as
+    they did on the loop. ``run`` is awaited; cancelling it leaves a call that already
+    started running to its end on the thread.
+
+    ``close`` abandons the thread (a call stuck in the database keeps it); the next
+    ``run`` on a closed worker raises ``RuntimeError``, so owners make a new one.
+    """
+
+    def __init__(self, name: str) -> None:
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=name)
+
+    async def run(self, fn: Callable[_P, _T], /, *args: _P.args, **kwargs: _P.kwargs) -> _T:
+        loop = asyncio.get_running_loop()
+        ctx = contextvars.copy_context()
+        call = functools.partial(ctx.run, fn, *args, **kwargs)
+        return await loop.run_in_executor(self._executor, call)
+
+    def close(self) -> None:
+        self._executor.shutdown(wait=False, cancel_futures=True)

@@ -33,7 +33,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.alerts.selfcheck import SelfMonitor
+from app.alerts.selfcheck import SelfMonitor, write_alert
 from app.core import key_check
 from app.core.crypto import SecretBox
 from app.core.db import utcnow
@@ -128,8 +128,10 @@ class KeyMonitor:
                 log.warning("master key matches the stored secrets again: resuming")
                 await self._resume()
             if self._maybe_open:
-                self._monitor.resolve_alert(
-                    SystemKind.KEY_MISMATCH, "Master key matches the stored secrets again"
+                await write_alert(
+                    self._monitor.resolve_alert,
+                    SystemKind.KEY_MISMATCH,
+                    "Master key matches the stored secrets again",
                 )
                 self._maybe_open = False
             return True
@@ -142,7 +144,8 @@ class KeyMonitor:
             await self._pause()
             if result.counts:
                 log.error("master key mismatch: stored secrets %s", result.describe())
-            self._monitor.open_alert(
+            await write_alert(
+                self._monitor.open_alert,
                 SystemKind.KEY_MISMATCH,
                 f"the master key doesn't match the stored secrets ({result.mismatch.value}); "
                 "polling and notifications are stopped",

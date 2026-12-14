@@ -18,6 +18,7 @@ Message types (``type``):
 """
 
 import asyncio
+import contextlib
 import uuid
 from typing import Any
 
@@ -66,6 +67,9 @@ class EventHub:
     def __init__(self) -> None:
         self._subscribers: set[Subscriber] = set()
         self._per_key: dict[str, int] = {}
+        # The loop the sockets run on (set by the first subscribe); publish hands calls
+        # from other threads to it, since the queues aren't thread-safe.
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     def subscribe(self, key: str | None = None) -> Subscriber | None:
         """A new subscriber, or None when too many sockets are open, in total or for
@@ -77,6 +81,8 @@ class EventHub:
                 return None
             self._per_key[key] = self._per_key.get(key, 0) + 1
         sub = Subscriber(key)
+        with contextlib.suppress(RuntimeError):  # no loop: a plain unit test
+            self._loop = asyncio.get_running_loop()
         self._subscribers.add(sub)
         return sub
 
@@ -95,9 +101,26 @@ class EventHub:
                 self._per_key.pop(sub.key, None)
 
     def publish(self, message: Message) -> None:
+        """Push to every subscriber. Safe from any thread: a call from a database worker
+        thread (``app.core.db.DbWorker``) is handed to the event loop."""
+        loop = self._loop
+        if loop is not None and not _running_on(loop):
+            with contextlib.suppress(RuntimeError):  # the loop has closed: nobody listens
+                loop.call_soon_threadsafe(self._push, message)
+            return
+        self._push(message)
+
+    def _push(self, message: Message) -> None:
         for sub in list(self._subscribers):
             try:
                 sub.queue.put_nowait(message)
             except asyncio.QueueFull:
                 self._subscribers.discard(sub)
                 sub.dropped.set()
+
+
+def _running_on(loop: asyncio.AbstractEventLoop) -> bool:
+    try:
+        return asyncio.get_running_loop() is loop
+    except RuntimeError:  # no loop in this thread
+        return False
