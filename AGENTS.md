@@ -311,3 +311,28 @@ The lite install has no bundled Prometheus: its scrape config is the snippet in 
 - [ ] Changed a default (a setting or environment variable default, a compose value, a role's permissions, existing behaviour)? `CHANGELOG.md` says so as a **Behaviour change**, with what upgrading users have to do, if anything
 - [ ] Docs updated (`docs/INTEGRATIONS.md` for new integrations)
 - [ ] `docs/USER-GUIDE.md` updated when the PR changes what users see or do in the UI
+
+## Codex development
+
+Read [the development guide](docs/DEVELOPMENT.md) before setting up a checkout.
+Claude Code permissions and hooks apply only in Claude Code. In Codex, keep
+`.env`, `deploy/.env`, `deploy/secrets/` and private TLS keys out of tool output.
+Use the checks below the setup instructions in the guide. Leave tracked
+`.claude/` files in place because CI tests the command guard.
+
+### Codex maintainer session
+
+The primary session coordinates work. The human maintainer approves contract
+changes and merges. These coordination steps apply only to the primary session.
+
+1. Check the task, existing worktrees and relevant open PRs. Agree on scope
+   before changing a contract. Keep one task per branch and worktree.
+2. For implementation, spawn a builder with the target path, branch, base,
+   acceptance criteria and test expectations. For review-only tasks, go to step 3.
+3. Spawn a fresh reviewer for each PR or local change. Give it the original task,
+   base and head revisions or worktree path, including untracked files. Keep the
+   review independent of the builder's conclusions. If subagents are unavailable,
+   report the missing independent review.
+4. Return findings to the builder, verify fixes and have the reviewer recheck
+   affected changes. Report tests, unresolved risks and review status to the user.
+   Keep work local unless the user explicitly authorizes publication.
