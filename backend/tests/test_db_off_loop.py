@@ -24,7 +24,7 @@ from app.collectors.hub import EventHub
 from app.core.crypto import SecretBox
 from app.core.db import make_session_factory
 from app.live.rates import LiveRates
-from app.models import AlertEvent, NotificationStatus, SystemKind
+from app.models import AlertEvent, AlertState, NotificationStatus, SystemKind
 from tests import test_alerts
 from tests.collectors.test_metrics_endpoint import auth, build
 from tests.conftest import TEST_MASTER_KEY
@@ -43,7 +43,7 @@ from tests.test_delivery import (
     tg,
 )
 from tests.test_delivery import queue as queue_message
-from tests.test_key_check import mismatched
+from tests.test_key_check import OTHER_KEY, mismatched
 from tests.test_live_rates import setup
 
 # Fixtures of the modules the harnesses come from.
@@ -243,3 +243,81 @@ async def test_key_mismatch_alert_is_written_again_after_a_failed_write(
     with sessions() as session:
         (stored,) = session.scalars(select(AlertEvent))
         assert stored.system_kind == SystemKind.KEY_MISMATCH
+
+
+@pytest.mark.parametrize("kind", [SystemKind.EVALUATOR_STALLED, SystemKind.KEY_MISMATCH])
+@pytest.mark.parametrize("late_resolve", [False, True], ids=["late-open", "late-resolve"])
+async def test_system_alert_writes_cannot_overtake_a_timed_out_write(
+    engine: Engine,
+    mismatched: int,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: SystemKind,
+    late_resolve: bool,
+) -> None:
+    sessions = make_session_factory(engine)
+    now = selfcheck.utcnow()
+    monitor = SelfMonitor(session_factory=sessions, hub=EventHub(), interval=1, clock=lambda: now)
+    monitor.evaluator_started(now - timedelta(seconds=60))
+    release = threading.Event()
+    method = "resolve_alert" if late_resolve else "open_alert"
+    real = getattr(monitor, method)
+
+    def delayed(*args: Any, **kwargs: Any) -> bool:
+        assert release.wait(10)
+        return bool(real(*args, **kwargs))
+
+    monkeypatch.setattr(monitor, method, delayed)
+    restarts = 0
+
+    async def restart() -> None:
+        nonlocal restarts
+        restarts += 1
+
+    async def nothing() -> None:
+        pass
+
+    dog = Watchdog(monitor, restart)
+    keys = KeyMonitor(
+        session_factory=sessions,
+        secret_box=SecretBox(TEST_MASTER_KEY),
+        monitor=monitor,
+        pause=nothing,
+        resume=nothing,
+    )
+    check = dog.check if kind == SystemKind.EVALUATOR_STALLED else keys.check
+
+    def recover() -> None:
+        nonlocal now
+        now += timedelta(seconds=1)
+        monitor.tick_finished(now)
+        monkeypatch.setattr(keys, "_box", SecretBox(OTHER_KEY))
+
+    if late_resolve:
+        await check()
+        recover()
+    monkeypatch.setattr(selfcheck, "WRITE_TIMEOUT_SECONDS", 0.1)
+    try:
+        with pytest.raises(TimeoutError):
+            await check()
+        if late_resolve:
+            now += timedelta(seconds=60)
+            monkeypatch.setattr(keys, "_box", SecretBox(TEST_MASTER_KEY))
+        else:
+            recover()
+        # The condition changed, but the previous write has not reached the database.
+        with pytest.raises(TimeoutError):
+            await check()
+    finally:
+        release.set()
+    monkeypatch.setattr(selfcheck, "WRITE_TIMEOUT_SECONDS", 5)
+    await check()
+    if kind == SystemKind.EVALUATOR_STALLED:
+        assert restarts == (2 if late_resolve else 1)
+    with sessions() as session:
+        states = session.scalars(
+            select(AlertEvent.state).where(AlertEvent.system_kind == kind).order_by(AlertEvent.id)
+        ).all()
+        expected = [AlertState.RESOLVED]
+        if late_resolve:
+            expected.append(AlertState.FIRING)
+        assert list(states) == expected

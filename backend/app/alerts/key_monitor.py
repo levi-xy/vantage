@@ -33,7 +33,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.alerts.selfcheck import SelfMonitor, write_alert
+from app.alerts.selfcheck import AlertWriter, SelfMonitor
 from app.core import key_check
 from app.core.crypto import SecretBox
 from app.core.db import utcnow
@@ -69,6 +69,7 @@ class KeyMonitor:
         self._sessions = session_factory
         self._box = secret_box
         self._monitor = monitor
+        self._writer = AlertWriter()
         self._pause = pause
         self._resume = resume
         self._clock = clock
@@ -128,18 +129,18 @@ class KeyMonitor:
             self.mismatch = None
             self._monitor.key_mismatch = False
             self._last_error = None
+            self._alert_stored = False
+            self._mismatch_since = None
             if was is not None:
                 log.warning("master key matches the stored secrets again: resuming")
                 await self._resume()
             if self._maybe_open:
-                await write_alert(
+                await self._writer.write(
                     self._monitor.resolve_alert,
                     SystemKind.KEY_MISMATCH,
                     "Master key matches the stored secrets again",
                 )
                 self._maybe_open = False
-            self._alert_stored = False
-            self._mismatch_since = None
             return True
 
         first = self.mismatch is None
@@ -153,7 +154,7 @@ class KeyMonitor:
                 log.error("master key mismatch: stored secrets %s", result.describe())
         if not self._alert_stored:
             # False = one is already open (from before a restart): stored either way.
-            await write_alert(
+            await self._writer.write(
                 self._monitor.open_alert,
                 SystemKind.KEY_MISMATCH,
                 f"the master key doesn't match the stored secrets ({result.mismatch.value}); "
