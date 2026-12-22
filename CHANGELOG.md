@@ -4,8 +4,8 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 
 ## Unreleased
 
+- **Behaviour change:** Login and the admin CLI commands `reset-password` and `unlock` now ignore username case. For example, you can sign in to `Admin` as `admin`. Vantage still stores and displays usernames as entered and already prevents new accounts from differing only in case. If accounts created before 0.1.0 differ only in case, use the exact capitalisation of each username. Any other capitalisation matches none of them. Nothing to change on upgrade.
 - A slow or locked database no longer freezes the whole backend (a follow-up to #177). Alert evaluation, notification delivery, the self-check's system alerts, the master-key check, the dashboard's live traffic rate and the `/metrics` scrape now make their database calls on their own threads instead of on the backend's event loop. Before, any of them waiting on the database (a full connection pool, a row lock, SQLite's busy wait) stalled every request with it, `/healthz/live` included. Now that wait stalls only the task that's waiting. An evaluator stuck in the database fires "Alert evaluation stopped" and is restarted on a fresh thread. Nothing to change on upgrade.
-- **Behaviour change:** usernames ignore case when logging in and in the admin CLI (`reset-password`, `unlock`): `Admin` logs in as `admin`. Names are still stored and shown as typed, and a name that differs from an existing one only in case was already refused. Only installs that still have two accounts differing only in case (created before 0.1.0) see a difference: each logs in with its name typed exactly, and any other spelling logs in as neither. Nothing to change on upgrade.
 
 <a id="v0.2.1"></a>
 
