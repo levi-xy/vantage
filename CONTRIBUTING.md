@@ -72,6 +72,10 @@ Backend: Python 3.12+. Frontend: the Node version in `.nvmrc`. CI (backend, fron
 and the scope check) must be green before review. CI on a first PR waits until the maintainer
 approves the run.
 
+CI audits only the dependencies the images ship, so a new advisory in development tooling doesn't
+block your PR. A daily run audits everything and opens an issue labelled `dependency-audit` when
+it fails; `scripts/check.py` runs those full audits locally.
+
 ## Review and merging
 
 The maintainer reviews every PR against the checklist in [AGENTS.md](AGENTS.md) and merges with
