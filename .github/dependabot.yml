@@ -2,8 +2,11 @@
 # settings): Dependabot opens them as soon as an advisory is published, one PR each, and
 # the groups below don't hold them back (`applies-to: version-updates`).
 #
-# Minor and patch updates come grouped, one PR per ecosystem; major updates come one PR
-# each, since they may need code or test changes (jsdom 25 to 31 did).
+# Minor and patch updates come grouped, one PR per ecosystem, and so do major updates: a
+# major usually needs code or test changes (jsdom 25 to 31 did) and is then done in its
+# own PR, deliberately, so its group is a weekly reminder, not something to merge as is.
+# Majors aren't ignored outright: an ignore rule may also hold back security updates.
+# At most 2 open version-update PRs per ecosystem; security updates have their own limit.
 
 version: 2
 updates:
@@ -12,28 +15,35 @@ updates:
     schedule:
       interval: weekly
       day: monday
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     groups:
       frontend-minor-and-patch:
         applies-to: version-updates
         update-types: [minor, patch]
+      frontend-major:
+        applies-to: version-updates
+        update-types: [major]
 
   - package-ecosystem: pip
     directory: /backend
     schedule:
       interval: weekly
       day: monday
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
     groups:
       backend-minor-and-patch:
         applies-to: version-updates
         update-types: [minor, patch]
+      backend-major:
+        applies-to: version-updates
+        update-types: [major]
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
       day: monday
+    open-pull-requests-limit: 2
     groups:
       actions:
         applies-to: version-updates
@@ -44,3 +54,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    open-pull-requests-limit: 2
+    groups:
+      images:
+        applies-to: version-updates
+        patterns: ["*"]

@@ -65,3 +65,12 @@ def test_dependabot_groups_never_hold_back_security_updates() -> None:
         assert update["schedule"]["interval"] == "weekly"
         for group in update.get("groups", {}).values():
             assert group["applies-to"] == "version-updates"
+
+
+def test_dependabot_never_ignores_majors_and_caps_version_prs() -> None:
+    """Majors are grouped, not ignored: an ignore rule may also hold back security updates
+    that need a major version. Version-update PRs are capped, so a catch-up run doesn't
+    open (and run CI for) a dozen at once."""
+    for update in load(GITHUB / "dependabot.yml")["updates"]:
+        assert "ignore" not in update
+        assert update["open-pull-requests-limit"] <= 2
