@@ -5,6 +5,7 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 ## Unreleased
 
 - A slow or locked database no longer freezes the whole backend (a follow-up to #177). Alert evaluation, notification delivery, the self-check's system alerts, the master-key check, the dashboard's live traffic rate and the `/metrics` scrape now make their database calls on their own threads instead of on the backend's event loop. Before, any of them waiting on the database (a full connection pool, a row lock, SQLite's busy wait) stalled every request with it, `/healthz/live` included. Now that wait stalls only the task that's waiting. An evaluator stuck in the database fires "Alert evaluation stopped" and is restarted on a fresh thread. Nothing to change on upgrade.
+- Frontend test tooling: jsdom 31 (GHSA-wp8c-jm64-5g84 in parse5, high; used only by the frontend tests, not part of the image's served files). Building the frontend from source now needs Node 22.22.2 or later (was 22.12); the images already build with the newest Node 22.
 
 <a id="v0.2.1"></a>
 

@@ -37,7 +37,8 @@ describe("a device card", () => {
     const state = await screen.findByText("UP");
     expect(state).toHaveClass("text-ok-text", "font-semibold");
     const chip = screen.getByTestId("type-icon");
-    expect(chip).toHaveStyle({ color: "var(--vt-dev-violet)" });
+    // Inline: jsdom resolves var() in computed styles, and tests load no theme.
+    expect(chip.style.color).toBe("var(--vt-dev-violet)");
     expect(chip.style.backgroundColor).toContain("var(--vt-dev-violet) 15%");
     // The main figure is in the device colour.
     expect(await screen.findByText("10.0 ms")).toHaveClass("text-device");
@@ -50,7 +51,7 @@ describe("a device card", () => {
     });
     const state = await screen.findByText("100% LOSS");
     expect(state).toHaveClass("text-crit-text");
-    expect(screen.getByTestId("type-icon")).toHaveStyle({ color: "var(--vt-dev-violet)" });
+    expect(screen.getByTestId("type-icon").style.color).toBe("var(--vt-dev-violet)");
   });
 
   it("figures: a problem tone wins over the device colour", () => {

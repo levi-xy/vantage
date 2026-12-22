@@ -304,7 +304,7 @@ Keep the dashboard off the internet: a monitoring VLAN with access from your adm
 
 ## Development
 
-You need Python 3.12+ and Node 22.12+ (macOS, Linux or Windows).
+You need Python 3.12+ and Node 22.22.2+ (macOS, Linux or Windows).
 
 ```bash
 python3.12 scripts/dev_setup.py   # Windows: py -3.12 scripts/dev_setup.py

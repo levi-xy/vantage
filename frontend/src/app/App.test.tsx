@@ -64,7 +64,9 @@ describe("routing", () => {
 describe("layout", () => {
   it("keeps only My account in the account menu, which closes after navigating", async () => {
     await renderReady("/");
-    const button = screen.getByRole("button", { name: "admin (Admin)" });
+    // Spaces at inline element edges drop out of accessible names in jsdom 31's
+    // testing stack (a browser keeps them), so the matcher allows for either.
+    const button = screen.getByRole("button", { name: /^admin\s*\(Admin\)$/ });
     expect(button).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("navigation", { name: "Account" })).not.toBeInTheDocument();
 
@@ -169,7 +171,9 @@ describe("layout", () => {
     });
     renderApp("/account", backend);
     const nav = await screen.findByRole("navigation", { name: "Main" });
-    expect(await within(nav).findByRole("link", { name: /^Alerts\W+2 open$/ })).toBeInTheDocument();
+    expect(
+      await within(nav).findByRole("link", { name: /^Alerts\W+2\s*open$/ }),
+    ).toBeInTheDocument();
   });
 });
 

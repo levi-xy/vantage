@@ -209,7 +209,9 @@ describe("pfSense cards", () => {
         <Harness />
       </QueryClientProvider>,
     );
-    const wan = await screen.findByRole("checkbox", { name: "WAN (vtnet0)" });
+    // Spaces at inline element edges drop out of accessible names in jsdom 31's
+    // testing stack (a browser keeps them), so the matcher allows for either.
+    const wan = await screen.findByRole("checkbox", { name: /^WAN\s*\(vtnet0\)$/ });
     expect(screen.queryByRole("checkbox", { name: /vtnet2/ })).not.toBeInTheDocument(); // hidden
     fireEvent.click(screen.getByRole("checkbox", { name: "vtnet3" }));
     fireEvent.click(wan);

@@ -133,7 +133,8 @@ describe("device list", () => {
   it("shows each device's colour next to its name", async () => {
     renderApp("/devices", backendWith([exampleInstance({ color: "pink" })]));
     const swatch = await screen.findByRole("img", { name: "Colour: pink" });
-    expect(swatch).toHaveStyle({ backgroundColor: "var(--vt-dev-pink)" });
+    // Inline: jsdom resolves var() in computed styles, and tests load no theme.
+    expect(swatch.style.backgroundColor).toBe("var(--vt-dev-pink)");
   });
 
   it("says when there are no devices", async () => {

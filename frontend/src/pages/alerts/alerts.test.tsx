@@ -95,7 +95,9 @@ describe("alerts page: events and rules", () => {
       "POST /alerts/rules": () => json({ detail: "expr refused: parse error" }, 422),
     });
     renderApp("/alerts", backend);
-    const toggle = await screen.findByRole("button", { name: "Create from template · 1" });
+    // Spaces at inline element edges drop out of accessible names in jsdom 31's
+    // testing stack (a browser keeps them), so the matcher allows for either.
+    const toggle = await screen.findByRole("button", { name: /^Create from template\s*·\s*1$/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("list", { name: "Templates" })).toBeNull();
     fireEvent.click(toggle);
