@@ -7,7 +7,7 @@ Each worktree needs its own installed dependencies.
 
 ## Setup
 
-Use Python 3.12 with venv support and Node 22.12 or later in the major
+Use Python 3.12 with venv support and Node 22.22.2 or later in the major
 version specified by [.nvmrc](../.nvmrc). Install pre-commit before setup
 to register the Git hooks. Install Gitleaks separately for local history scans.
 
