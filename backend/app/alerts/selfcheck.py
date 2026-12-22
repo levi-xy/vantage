@@ -42,7 +42,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -72,6 +72,8 @@ METRICS_STALE_AFTER = timedelta(minutes=2)
 # The evaluator is stalled after this many intervals without a finished tick.
 STALL_INTERVALS = 3
 WATCHDOG_SECONDS = 15.0
+# The watchdog's and key monitor's system alert writes give up waiting after this long.
+WRITE_TIMEOUT_SECONDS = 10.0
 # How long a cancelled, hung evaluator task gets to finish before it is abandoned.
 RESTART_GRACE_SECONDS = 5.0
 # /healthz counts stuck notifications at most this often (it is unauthenticated).
@@ -428,8 +430,10 @@ class Watchdog:
     Stalled (no progress for 3 intervals: hung or crashed; a slow tick whose queries
     keep finishing isn't stalled): the system alert "Alert evaluation
     stopped" fires and the evaluator task is restarted, once. The next finished tick
-    resolves it and re-arms the restart. A tick blocked in synchronous code blocks the
-    whole event loop, this watchdog included; only ``/healthz`` from outside sees that.
+    resolves it and re-arms the restart. The evaluator's database calls run on its own
+    thread, so a tick stuck in the database stalls only the evaluator: the restart gives
+    it a new thread. The watchdog's own writes run off the loop with a time limit, and a
+    stuck write never holds back the restart.
     """
 
     def __init__(
@@ -440,6 +444,8 @@ class Watchdog:
         check_seconds: float = WATCHDOG_SECONDS,
     ) -> None:
         self._monitor = monitor
+        self._writer = AlertWriter()
+        self._pending_since: datetime | None = None
         self._restart = restart
         self._check_seconds = check_seconds
         self._task: asyncio.Task[None] | None = None
@@ -472,25 +478,64 @@ class Watchdog:
             last = monitor.last_tick
             if last is not None and last > monitor.stalled_at:  # ticking again
                 monitor.stalled_at = None
-                monitor.resolve_alert(
-                    SystemKind.EVALUATOR_STALLED, "Alert evaluation running again"
+                self._pending_since = None
+                await self._writer.write(
+                    monitor.resolve_alert,
+                    SystemKind.EVALUATOR_STALLED,
+                    "Alert evaluation running again",
                 )
                 self._maybe_open = False
+            elif self._pending_since is not None:
+                # Retry a timed-out write without restarting the evaluator again.
+                await self._open(self._pending_since)
             return
         if monitor.stalled(now):
             monitor.stalled_at = now
             since = monitor.last_tick or now
-            monitor.open_alert(
-                SystemKind.EVALUATOR_STALLED,
-                f"no alert rule checked since {hhmm(since)}; restarting the evaluator",
-                since=since,
-            )
             self._maybe_open = True
             log.warning("alert evaluator stalled: restarting it")
-            await self._restart()
+            try:
+                self._pending_since = since
+                await self._open(since)
+            finally:
+                await self._restart()
             return
         # Not stalled: close one left open (e.g. before a restart), once a tick has
         # really finished.
         if self._maybe_open and monitor.last_tick is not None:
-            monitor.resolve_alert(SystemKind.EVALUATOR_STALLED, "Alert evaluation running again")
+            await self._writer.write(
+                monitor.resolve_alert,
+                SystemKind.EVALUATOR_STALLED,
+                "Alert evaluation running again",
+            )
             self._maybe_open = False
+
+    async def _open(self, since: datetime) -> None:
+        await self._writer.write(
+            self._monitor.open_alert,
+            SystemKind.EVALUATOR_STALLED,
+            f"no alert rule checked since {hhmm(since)}; restarting the evaluator",
+            since=since,
+        )
+        self._pending_since = None
+
+
+class AlertWriter:
+    """One per monitor. A timeout stops waiting, but its thread can still commit.
+    Wait for that write before starting another so recovery cannot pass a late
+    open. Both waits share one deadline and retries never queue more threads.
+    """
+
+    def __init__(self) -> None:
+        self._pending: asyncio.Task[bool] | None = None
+
+    async def write(self, fn: Callable[..., bool], *args: Any, **kwargs: Any) -> None:
+        async with asyncio.timeout(WRITE_TIMEOUT_SECONDS):
+            while self._pending is not None and not self._pending.done():
+                await asyncio.wait({self._pending})
+            self._pending = asyncio.create_task(asyncio.to_thread(fn, *args, **kwargs))
+            # Observe failures even if the caller timed out or was cancelled.
+            self._pending.add_done_callback(
+                lambda task: None if task.cancelled() else task.exception()
+            )
+            await asyncio.shield(self._pending)

@@ -83,6 +83,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.event_hub.bind(asyncio.get_running_loop())
         # The heartbeat and the maintenance lock (P0-6) come first: with a lock nothing
         # starts until it is gone. Then the master key check (P0-6): in key_mismatch mode
         # polling, live rates and delivery don't start (the key monitor starts them once
@@ -251,13 +252,16 @@ def create_app(
         suspended=lambda: workers.maintenance,
     )
 
+    def reload_prometheus_auth() -> None:
+        with app.state.session_factory() as db:
+            app.state.prometheus_auth.load(db, secret_box)
+
     async def maintenance_changed(active: bool) -> None:
         app.state.self_monitor.maintenance = active
         workers.maintenance = active
         if not active:
             # A restore may have replaced the stored Prometheus credentials.
-            with app.state.session_factory() as db:
-                app.state.prometheus_auth.load(db, secret_box)
+            await asyncio.to_thread(reload_prometheus_auth)
             # The offline command may have changed the key or the secrets: check before
             # anything that decrypts them resumes.
             try:

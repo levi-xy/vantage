@@ -171,7 +171,8 @@ class LiveRates:
                 logger.warning("live rates tick failed (%s)", type(exc).__name__)
 
     async def tick_once(self) -> None:
-        ports, specs = self._load()
+        # The database read runs off the event loop.
+        ports, specs = await asyncio.to_thread(self._load)
         if not ports:
             self._last.clear()
             return

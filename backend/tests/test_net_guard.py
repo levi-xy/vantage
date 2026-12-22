@@ -924,6 +924,18 @@ async def test_snmp_walk_refuses_non_increasing_oids(
     assert FAKE_COMMUNITY not in str(info.value)
 
 
+async def test_snmp_walk_checks_order_even_without_library_error(snmp: SnmpRecorder) -> None:
+    oid = "1.3.6.1.2.1.2.2.1.2"
+    row = (ObjectName(f"{oid}.1"), OctetString(b"eth0"))
+    snmp.result = [row, row]
+    client = GuardedSnmpClient(NetGuard(resolver=no_resolver), "10.0.0.20", v2c())
+    try:
+        with pytest.raises(SnmpBadResponse):
+            await client.walk(oid)
+    finally:
+        client.close()
+
+
 async def test_snmp_walk_enforces_max_rows_itself(monkeypatch: pytest.MonkeyPatch) -> None:
     # Even if the walk generator yielded more than asked, the client keeps max_rows.
     async def walk_cmd(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
