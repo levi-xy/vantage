@@ -30,7 +30,7 @@ dev = [
     "pytest>=9.0.3,<10",
     "pytest-asyncio>=1.4,<2",  # 1.4: loop_factories (tests run on asyncio and uvloop)
     "ruff>=0.7,<1",
-    "mypy>=1.13,<2",
+    "mypy>=1.13,<3",
     "bandit>=1.7,<2",
     "pip-audit>=2.7,<3",
     # Reads deploy/docker-compose.yml in tests. Already installed through bandit.
