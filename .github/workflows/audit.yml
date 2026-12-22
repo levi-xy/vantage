@@ -1,0 +1,80 @@
+name: Dependency audit
+
+# Every dependency, development and test tooling included, once a day. Pull requests
+# audit only what the images ship (ci.yml), so a new advisory in tooling doesn't block
+# unrelated work; it is caught here instead. A failing run opens an issue labelled
+# `dependency-audit` (or comments on the open one), which notifies the repository's
+# watchers; the first clean run closes it.
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit
+  cancel-in-progress: false
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,postgres]"
+      - name: pip-audit (all dependencies)
+        run: pip-audit --skip-editable --progress-spinner off
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - name: npm audit (all dependencies)
+        run: npm audit --audit-level=high
+
+  report:
+    needs: [backend, frontend]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BACKEND: ${{ needs.backend.result }}
+      FRONTEND: ${{ needs.frontend.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open, update or close the audit issue
+        run: |
+          open=$(gh issue list --state open --label dependency-audit --json number --jq '.[0].number // empty')
+          if [ "$BACKEND" = "failure" ] || [ "$FRONTEND" = "failure" ]; then
+            body="The daily dependency audit failed (backend: $BACKEND, frontend: $FRONTEND): $RUN_URL"
+            if [ -n "$open" ]; then
+              gh issue comment "$open" --body "$body"
+            else
+              gh label create dependency-audit --color B60205 \
+                --description "The daily dependency audit is failing" --force
+              gh issue create --title "Dependency audit failing" --label dependency-audit \
+                --body "$body"$'\n\n'"Pull requests audit only what the images ship, so this is the only place an advisory in development tooling shows up. This issue closes on the first clean run."
+            fi
+            exit 1
+          fi
+          if [ "$BACKEND" = "success" ] && [ "$FRONTEND" = "success" ] && [ -n "$open" ]; then
+            gh issue close "$open" --comment "The dependency audit is clean again: $RUN_URL"
+          fi

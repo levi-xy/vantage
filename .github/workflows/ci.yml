@@ -52,8 +52,15 @@ jobs:
         run: pytest
       - name: Bandit
         run: bandit -q -c pyproject.toml -r app
-      - name: pip-audit
-        run: pip-audit --skip-editable
+      # What the backend image installs (".[postgres]", no dev tooling), in its own venv.
+      # Advisories in development tooling are caught by the daily audit (audit.yml), so a
+      # new one there doesn't block every pull request.
+      - name: pip-audit (image dependencies)
+        run: |
+          python -m venv "$RUNNER_TEMP/image-deps"
+          "$RUNNER_TEMP/image-deps/bin/pip" install --quiet ".[postgres]"
+          "$RUNNER_TEMP/image-deps/bin/pip" freeze --exclude vantage-backend > "$RUNNER_TEMP/image-deps.txt"
+          pip-audit -r "$RUNNER_TEMP/image-deps.txt" --no-deps --disable-pip --progress-spinner off
 
   frontend:
     runs-on: ubuntu-latest
@@ -76,8 +83,10 @@ jobs:
         run: npm test
       - name: Agent hook tests
         run: node --test "../.claude/hooks/*.test.mjs"
-      - name: npm audit
-        run: npm audit --audit-level=high
+      # What the frontend image serves (no dev dependencies); the daily audit (audit.yml)
+      # covers build and test tooling.
+      - name: npm audit (served dependencies)
+        run: npm audit --omit=dev --audit-level=high
 
   gitleaks:
     runs-on: ubuntu-latest

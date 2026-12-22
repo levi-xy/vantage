@@ -1,0 +1,46 @@
+# Weekly version updates. Security updates are separate (enabled in the repository's
+# settings): Dependabot opens them as soon as an advisory is published, one PR each, and
+# the groups below don't hold them back (`applies-to: version-updates`).
+#
+# Minor and patch updates come grouped, one PR per ecosystem; major updates come one PR
+# each, since they may need code or test changes (jsdom 25 to 31 did).
+
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      frontend-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      backend-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        applies-to: version-updates
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories: [/backend, /frontend]
+    schedule:
+      interval: weekly
+      day: monday
