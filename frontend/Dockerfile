@@ -20,7 +20,7 @@ ENV VANTAGE_VERSION=${VANTAGE_VERSION} VANTAGE_BUILD_DATE=${VANTAGE_BUILD_DATE} 
     VANTAGE_COMMIT=${VANTAGE_COMMIT}
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+FROM nginxinc/nginx-unprivileged:1.31-alpine
 LABEL org.opencontainers.image.title="Vantage frontend" \
       org.opencontainers.image.description="Vantage web UI (nginx, HTTPS)" \
       org.opencontainers.image.url="https://github.com/levi-xy/vantage" \
