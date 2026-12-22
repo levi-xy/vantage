@@ -67,10 +67,15 @@ def test_dependabot_groups_never_hold_back_security_updates() -> None:
             assert group["applies-to"] == "version-updates"
 
 
-def test_dependabot_never_ignores_majors_and_caps_version_prs() -> None:
-    """Majors are grouped, not ignored: an ignore rule may also hold back security updates
-    that need a major version. Version-update PRs are capped, so a catch-up run doesn't
-    open (and run CI for) a dozen at once."""
+def test_dependabot_version_updates_skip_majors_without_touching_security_updates() -> None:
+    """Majors are left out with `allow` + `update-types`, documented as affecting version
+    updates only; never with `ignore`, whose effect on security updates isn't documented.
+    Version-update PRs are capped, so a catch-up run doesn't open (and run CI for) a
+    dozen at once."""
+    minor_and_patch = ["version-update:semver-minor", "version-update:semver-patch"]
     for update in load(GITHUB / "dependabot.yml")["updates"]:
         assert "ignore" not in update
+        assert update["allow"] == [{"dependency-name": "*", "update-types": minor_and_patch}]
         assert update["open-pull-requests-limit"] <= 2
+        for group in update.get("groups", {}).values():
+            assert "major" not in group.get("update-types", [])
