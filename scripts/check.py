@@ -50,7 +50,7 @@ def backend_steps(fast: bool) -> list[tuple[str, list[str]]] | str:
 def frontend_steps(fast: bool) -> list[tuple[str, list[str]]] | str:
     npm = shutil.which("npm")
     if npm is None:
-        return "npm not found: install Node 22.12+"
+        return "npm not found: install Node 22.22.2+"
     if not (FRONTEND / "node_modules").exists():
         return "frontend/node_modules missing: run scripts/dev_setup.py (or npm ci)"
     steps = [

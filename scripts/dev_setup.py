@@ -52,7 +52,7 @@ def main() -> int:
 
     npm = shutil.which("npm")
     if npm is None:
-        print("npm not found: install Node 22.12+ for the frontend.", file=sys.stderr)
+        print("npm not found: install Node 22.22.2+ for the frontend.", file=sys.stderr)
     else:
         run([npm, "ci", "--no-fund", "--no-audit"], ROOT / "frontend")
 
