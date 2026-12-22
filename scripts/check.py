@@ -4,6 +4,9 @@
     python scripts/check.py backend      # one side only
     python scripts/check.py --fast       # skip the slow audits (pip-audit, npm audit)
 
+The audits here cover every dependency, development tooling included, like the daily
+audit (.github/workflows/audit.yml); pull-request CI audits only what the images ship.
+
 Any Python 3.8+ can run this file; backend steps use backend/.venv
 (create it with scripts/dev_setup.py). Exits non-zero if any step fails.
 """
@@ -68,7 +71,9 @@ def frontend_steps(fast: bool) -> list[tuple[str, list[str]]] | str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("side", nargs="?", choices=["backend", "frontend"], default=None)
-    parser.add_argument("--fast", action="store_true", help="skip pip-audit and npm audit")
+    parser.add_argument(
+        "--fast", action="store_true", help="skip the full dependency audits (pip-audit, npm audit)"
+    )
     args = parser.parse_args()
 
     plan: list[tuple[str, Path, list[tuple[str, list[str]]] | str]] = []
