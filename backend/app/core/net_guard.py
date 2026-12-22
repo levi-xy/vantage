@@ -819,6 +819,9 @@ class GuardedSnmpClient:
                 ) as responses,
             ):
                 async for error_indication, error_status, _, result in responses:
+                    # Newer pysnmp versions reject the row before yielding its OID.
+                    if isinstance(error_indication, errind.OidNotIncreasing):
+                        raise SnmpBadResponse("SNMP walk got an OID that does not increase")
                     _raise_for_errors(error_indication, error_status)
                     for name, value in result:
                         key = _oid_key(str(name))
