@@ -2,6 +2,11 @@
 
 All notable changes, newest first. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version (0.2) may change behaviour, and its notes say how to upgrade.
 
+## Unreleased after 0.2.2
+
+- Administrators can create scoped read-only tokens in **Settings → API Access**. The [external API](docs/EXTERNAL-API.md) reports health, inventory, current metrics, open alerts and sites. Existing installations start with no tokens.
+- **Behaviour change:** Migration `0016` adds API token storage at startup. Take a backup before upgrading. The Vantage CLI excludes API tokens from backups and clears them on restore, so issue replacements after a restore. To roll back, use the previous version with the pre-upgrade backup.
+
 <a id="v0.2.2"></a>
 
 ## Unreleased (0.2.2)

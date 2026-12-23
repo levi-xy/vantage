@@ -163,6 +163,7 @@ class Integration(ABC):
 | `audit_log` | id, user_id, actor_type (`user` / `cli` / `system`), action (`create` / `update` / `delete` / `login` / `logout` / `login_failed`), target_type, target_id, at, changes (json, **secret fields replaced with `"<changed>"`**) |
 | `settings` | key, value (json); the row `key_check` holds the master-key check value; the rows `maintenance_lock` and `backend_heartbeat` are runtime state, never backed up or restored; the row `timezone` = an IANA zone name (absent = `UTC`), backed up and restored like other settings; the row `setup_code` = `{sha256, created_at}` of the one-time setup code, runtime state, never backed up or restored; the row `install_id` = `{"id": "<uuid4>"}`, this install's id, made once (migration 0015, or at startup when missing), never changed, backed up and restored (a restore takes the backup's id when it has one, else keeps the current one); the backend refuses to start when it can't be loaded; the row `prometheus_auth` = `{kind: none / basic / bearer, username, secrets}`, the optional auth from the backend to Prometheus: `secrets` is the password or token encrypted with the master key under `row_context("settings", "prometheus_auth")`; backed up and restored like other settings, and counted as a stored secret by the key check, restore and `rotate-master-key` |
 | `login_failures` | id, user_id (FK `users`, cascade delete), at |
+| `api_tokens` | id (UUID), name (1–64 characters), scopes (JSON), token_hash (unique SHA-256), created_at, expires_at (nullable), last_used_at (nullable). Revocation deletes the row. The Vantage CLI omits token records on backup and clears them on restore. |
 | `sessions` | id (SHA-256 of the session token), user_id (FK `users`, cascade delete), created_at, expires_at, last_seen_at |
 
 - `instances.config` and `instances.secrets` are split by the integration's schema: `SecretStr` fields go to `secrets`, everything else to `config`.
@@ -187,10 +188,17 @@ class Integration(ABC):
 
 ## Contract 3: HTTP API (v1)
 
-All routes under `/api/v1`, JSON, session auth, CSRF token on state-changing requests. In maintenance mode (see Contract 2, maintenance lock) every state-changing request except `POST /auth/login`, `POST /auth/logout` and `POST /query` answers 503 `{"detail": <short message>, "reason": "maintenance"}` and changes nothing; reads keep working. `POST /query` may answer 429 with `Retry-After` when its concurrency caps (in total and per session) are full, and when `VANTAGE_PUBLIC_HOSTS` is set every `/api/*` request whose `Host` isn't listed answers 400 `{"detail": "unknown host"}` (the `/ws` handshake is refused).
+All routes under `/api/v1`, JSON, session auth except for the routes marked public or bearer, CSRF token on state-changing session requests. In maintenance mode (see Contract 2, maintenance lock) every state-changing request except `POST /auth/login`, `POST /auth/logout` and `POST /query` answers 503 `{"detail": <short message>, "reason": "maintenance"}` and changes nothing; reads keep working. `POST /query` may answer 429 with `Retry-After` when its concurrency caps (in total and per session) are full, and when `VANTAGE_PUBLIC_HOSTS` is set every `/api/*` request whose `Host` isn't listed answers 400 `{"detail": "unknown host"}` (the `/ws` handshake is refused).
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
+| GET/POST | `/settings/api-tokens` | admin | List token metadata or register a token with `{name, scopes, expires_at, token}`. Creation returns 201. Metadata contains only `id, name, scopes, created_at, expires_at, last_used_at`. |
+| DELETE | `/settings/api-tokens/{id}` | admin | Revoke immediately (204). Creation and revocation are audited under `api_token`. |
+| GET | `/external/status` | bearer, status | Overall health, device and alert counts, updated_at |
+| GET | `/external/devices`, `/external/devices/{id}` | bearer, devices | Inventory and availability, no configuration |
+| GET | `/external/devices/{id}/metrics` | bearer, metrics | Latest numeric device metrics without labels |
+| GET | `/external/alerts` | bearer, alerts | Open events without labels or message bodies |
+| GET | `/external/sites` | bearer, sites | Site health and counts |
 | GET | `/setup/status` | none | Is first-run setup needed |
 | POST | `/setup` | none, only when no users exist | Create the first admin: `{username, password, setup_code}`. 409 once setup is done (checked first); a missing or wrong `setup_code`, or none stored, is 403 `{"detail", "reason": "setup_code_invalid"}` and creates nothing; wrong codes count on the per-client login limit (429). The code is never echoed, logged or audited |
 | POST | `/auth/login`, `/auth/logout` | none / any | Session |
@@ -240,6 +248,14 @@ Outside `/api/v1`:
 - Lite install (`deploy/compose.lite.yml`, no bundled Prometheus, `external` mode): the frontend's nginx forwards exactly `/sd/targets` and `/metrics` to the backend on its HTTPS port when `VANTAGE_PROMETHEUS_ENDPOINTS=true` (default `false`; only the lite file sets it), as exact-match locations with a fixed upstream URI, so no other backend path outside `/api/` becomes reachable. The token is still required for both.
 
 ---
+
+External access is read-only. An admin's browser uses Web Crypto to generate
+32 random bytes (`vnt_` followed by 64 lowercase hex digits). It displays the
+token once after successful registration and never persists it. The backend
+never returns a token or its hash. Only the Authorization bearer header grants
+external access. Sessions and scrape tokens cannot substitute for it. Scopes
+apply across the installation. Check expiry, revocation, scope and rate limits
+on requests. See [the external API reference](docs/EXTERNAL-API.md).
 
 ## Contract 4: Prometheus bootstrap
 

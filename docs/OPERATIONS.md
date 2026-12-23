@@ -276,6 +276,16 @@ Database migrations run by themselves when the backend starts. When a release ch
 
 ## Backups
 
+The external API introduces database revision `0016`. To restore an older
+backup, use the version that created it and then upgrade. For branch testing,
+use a separate database and volumes to keep the release installation intact.
+
+The Vantage CLI excludes external API tokens from backups and clears them
+on restore. Issue replacements in **Settings → API Access** and update each
+client. Native snapshots can restore revoked access. Follow the
+[native restore precautions](SECURITY.md#backup-restore-and-master-key-rotation)
+before restarting the backend.
+
 ```bash
 docker compose exec -T backend python -m app.cli backup - > vantage-backup.json.gz
 ```

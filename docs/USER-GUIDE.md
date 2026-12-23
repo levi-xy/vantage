@@ -395,6 +395,24 @@ Only needed when your Prometheus asks for one. **Settings → Prometheus** (admi
 
 ---
 
+## API access
+
+An administrator can give a script or dashboard read access to Vantage.
+In **Settings → API Access**, enter a **Token name** that identifies the client,
+choose **Expires in** and select just the **Read scopes** it needs. For
+example, a status light only needs `status`. Each scope covers all sites.
+
+Press **Create token**, then **Copy token** and save it in the client's secret
+store. Once you dismiss the token or leave the page, you cannot retrieve it.
+If you lose it, create a replacement and revoke the old one. To rotate a
+token, test the replacement first using the interactive reference on the
+same page. Select an endpoint, paste the raw token, enter a device ID if
+needed, and press **Send request**.
+
+Use **Revoke** and **Confirm revocation** to end access. After a Vantage CLI
+restore, issue fresh tokens and update your clients. See the
+[API reference](EXTERNAL-API.md) for scopes, examples and troubleshooting.
+
 ## Troubleshooting
 
 ### A device shows DOWN
