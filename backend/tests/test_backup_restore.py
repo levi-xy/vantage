@@ -24,6 +24,7 @@ from app.core.crypto import DecryptionError, SecretBox, row_context
 from app.core.db import make_session_factory
 from app.models import (
     ActorType,
+    ApiToken,
     AuditLog,
     Channel,
     ChannelType,
@@ -293,3 +294,35 @@ def test_rotate_is_all_or_nothing(engine: Engine, db_url: str, tmp_path: Path, c
     no_secret_in(run.all)
     assert blobs(engine) == before
     assert audit_rows(engine) == []
+
+
+def test_backup_omits_api_tokens_and_restore_never_grants_access(
+    engine: Engine, db_url: str, tmp_path: Path
+) -> None:
+    digest = "a" * 64
+    with Session(engine) as db:
+        db.add(ApiToken(token_hash=digest, name="Example", scopes=["status"]))
+        db.commit()
+
+    target = tmp_path / "tokens.json.gz"
+    assert run_cli(db_url, "backup", str(target)).code == 0
+    content = gzip.decompress(target.read_bytes())
+    assert digest.encode() not in content
+    doc = json.loads(content)
+    tokens = doc["tables"]["api_tokens"]
+    assert tokens["rows"] == []
+    # Even a crafted file cannot reintroduce a token. Overwrite removes local tokens.
+    injected = {
+        "id": str(uuid.uuid4()),
+        "name": "Example",
+        "scopes": ["status"],
+        "token_hash": "b" * 64,
+        "created_at": datetime.now(UTC).isoformat(),
+        "expires_at": None,
+        "last_used_at": None,
+    }
+    tokens["rows"].append([injected[column] for column in tokens["columns"]])
+    target.write_bytes(gzip.compress(json.dumps(doc).encode()))
+    result = run_cli(db_url, "restore", "--overwrite", str(target))
+    assert result.code == 0, result.err
+    assert dump(engine)["api_tokens"] == []

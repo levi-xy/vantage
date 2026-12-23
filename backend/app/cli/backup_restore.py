@@ -65,7 +65,7 @@ from app.core.crypto import DecryptionError, SecretBox, row_context
 from app.core.db import Base, UTCDateTime
 from app.core.key_check import KEY_CHECK_KEY
 from app.core.maintenance import RUNTIME_KEYS
-from app.models import Setting
+from app.models import ApiToken, Setting
 from app.query import auth as prometheus_auth
 
 FORMAT = "vantage-backup"
@@ -256,6 +256,9 @@ def write_backup(engine: Engine, out: IO[bytes]) -> BackupSummary:
             if table.name == Setting.__tablename__:
                 # The maintenance lock and the heartbeat are runtime state, not data (P0-6).
                 query = query.where(table.c.key.not_in(RUNTIME_KEYS))
+            elif table.name == ApiToken.__tablename__:
+                # Keep the schema in the file, but no bearer credential hashes.
+                query = query.limit(0)
             rows = [
                 [_encode(k, v) for k, v in zip(kinds, row, strict=True)]
                 for row in conn.execute(query)
@@ -464,6 +467,9 @@ def restore(engine: Engine, backup: Backup, box: SecretBox, *, overwrite: bool) 
             rows = backup.rows[table.name]
             if table.name == Setting.__tablename__:
                 rows = [r for r in rows if r.get("key") not in RUNTIME_KEYS]
+            if table.name == ApiToken.__tablename__:
+                # Even a crafted backup cannot grant access or revive revoked tokens.
+                continue
             if table.name in SKIPPED_TABLES:
                 skipped += len(rows)
             elif rows:

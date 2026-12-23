@@ -5,10 +5,12 @@ from fastapi import APIRouter
 from app.api import (
     about,
     alerts,
+    api_tokens,
     audit,
     auth,
     channels,
     dashboards,
+    external,
     instances,
     integrations,
     maps,
@@ -22,10 +24,12 @@ from app.api import (
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(about.router)
 api_router.include_router(alerts.router)
+api_router.include_router(api_tokens.router)
 api_router.include_router(auth.router)
 api_router.include_router(audit.router)
 api_router.include_router(channels.router)
 api_router.include_router(dashboards.router)
+api_router.include_router(external.router)
 api_router.include_router(integrations.router)
 api_router.include_router(instances.router)
 api_router.include_router(maps.router)
