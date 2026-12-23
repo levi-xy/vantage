@@ -325,14 +325,48 @@ Use the checks below the setup instructions in the guide. Leave tracked
 The primary session coordinates work. The human maintainer approves contract
 changes and merges. These coordination steps apply only to the primary session.
 
-1. Check the task, existing worktrees and relevant open PRs. Agree on scope
-   before changing a contract. Keep one task per branch and worktree.
+1. Check the task, its dependencies, existing worktrees and relevant open PRs.
+   Review an existing PR for the task before starting a second implementation.
+   Agree on scope before changing a contract. Keep one task per branch and worktree.
+   Choose the tier below and tell the maintainer which tier applies and why.
 2. For implementation, spawn a builder with the target path, branch, base,
-   acceptance criteria and test expectations. For review-only tasks, go to step 3.
+   acceptance criteria, relevant carried-over notes and test expectations. Keep
+   the handoff and code reading focused on the task. Run targeted tests first,
+   then the applicable full repository checks before review. For a review-only
+   task, go to step 3.
 3. Spawn a fresh reviewer for each PR or local change. Give it the original task,
-   base and head revisions or worktree path, including untracked files. Keep the
-   review independent of the builder's conclusions. If subagents are unavailable,
-   report the missing independent review.
-4. Return findings to the builder, verify fixes and have the reviewer recheck
-   affected changes. Report tests, unresolved risks and review status to the user.
-   Keep work local unless the user explicitly authorizes publication.
+   base and head revisions or worktree path, including untracked files. Omit the
+   builder's conclusions. The reviewer inspects the diff, reads relevant contracts
+   and nearby code, checks available test or CI results, and uses targeted checks
+   to confirm suspected issues.
+4. Return blocking findings to the same builder, verify fixes and spawn a fresh
+   reviewer to check them. Raise the tier if new risks or complexity warrant it
+   and report the reason before spawning again. If a higher tier requires a new
+   builder, hand off the current diff and remaining work. Report tests, skipped
+   checks, unresolved risks and review status. Keep work local unless the user
+   explicitly authorizes pushing or opening a PR.
+
+### Codex model routing
+
+Start with the tier in [BUILD-PLAN.md](BUILD-PLAN.md) for a listed task. Use
+Standard for unlisted work and Light for straightforward docs, plan edits or
+mechanical changes that need no design decisions. Use Critical whenever the
+actual scope touches auth, secrets, crypto, `net_guard`, migrations, repository
+contracts, externally reachable surfaces, security-sensitive CI or backup and
+restore, regardless of the listed tier.
+
+| Tier | Builder model / effort | Reviewer model / effort |
+| --- | --- | --- |
+| Critical | `gpt-6.3-astra` / `high` | `gpt-6.3-astra` / `high` |
+| Standard | `gpt-6.2-sol` / `medium` | `gpt-6.2-sol` / `medium` |
+| Light | `gpt-6-luna` / `low` | `gpt-6.2-sol` / `low` |
+
+Select the `builder` or `reviewer` role from `.codex/agents/` when the spawn
+interface supports named roles. Otherwise include the role's developer
+instructions in the handoff. Set `model` and `reasoning_effort` explicitly on
+each spawn. Start with fresh context (`fork_turns: "none"` where supported)
+and pass only the role and task details the agent needs. Keep model and effort
+settings out of the role files so they can vary by task. If the requested
+model, effort or subagent support is unavailable, report what is missing and
+get the maintainer's approval for any substitute. Report missing independent
+review when a separate reviewer could not run.

@@ -65,8 +65,17 @@ Read-only review is an instruction. Use a read-only session for an enforced
 filesystem boundary. Worktrees share the same VM, so give each builder a
 specific path and avoid concurrent writes to the same checkout.
 
-Run `python3.12 scripts/check_codex.py` to check the role files and instruction
-size. Restart Codex after changing project settings. For a smoke test, ask the
-primary session to have a builder propose a fixture-only test without editing
-files, then have a fresh reviewer assess it against the repository checklist.
-Confirm the two handoffs and check that the working tree is unchanged.
+Use the [Codex model routing table](../AGENTS.md#codex-model-routing) to set
+the model and reasoning effort on each spawn. Start from the task's tier in
+BUILD-PLAN.md and apply the risk override in AGENTS.md. Give each agent fresh
+context and a focused handoff. The primary session can push or open a PR
+with explicit user authorization.
+
+Run `python3.12 scripts/check_codex.py` to validate the model table, role
+files and instruction size. Restart Codex after changing project settings.
+For a Light-tier smoke test, ask the primary session to have a builder
+propose a wording edit in a development doc without editing any files, then
+have a fresh reviewer assess the proposal against the repository checklist.
+Check both spawn requests against the routing table and verify that the
+worktree is unchanged. If either spawn cannot use the requested model or
+effort, report the unavailable selection.
