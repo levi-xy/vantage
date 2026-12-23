@@ -2,6 +2,8 @@
 // (AGENTS.md hard rule 4), so every request goes to a same-origin /api/v1 path.
 
 import type {
+  ApiToken,
+  ApiTokenCreate,
   AlertEvent,
   AlertEventQuery,
   AlertRule,
@@ -47,6 +49,15 @@ import type { MapDocument, NetworkMap, NetworkMapSummary } from "./mapTypes";
 
 export const API_BASE = "/api/v1";
 export const CSRF_HEADER = "X-CSRF-Token";
+
+export const EXTERNAL_PATHS = [
+  "/status",
+  "/devices",
+  "/devices/{id}",
+  "/devices/{id}/metrics",
+  "/alerts",
+  "/sites",
+] as const;
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -242,6 +253,40 @@ export class ApiClient {
   /** Admin only: a `vector(1)` probe with the saved settings. */
   testPrometheus(): Promise<PrometheusProbe> {
     return this.request("POST", "/settings/prometheus/test");
+  }
+
+  apiTokens(): Promise<ApiToken[]> {
+    return this.request("GET", "/settings/api-tokens");
+  }
+
+  createApiToken(body: ApiTokenCreate): Promise<ApiToken> {
+    return this.request("POST", "/settings/api-tokens", body);
+  }
+
+  revokeApiToken(id: string): Promise<void> {
+    return this.request("DELETE", `/settings/api-tokens/${encodeURIComponent(id)}`);
+  }
+
+  /** Interactive reference only. A bearer 401 must never invalidate the admin session. */
+  async externalGet(
+    path: (typeof EXTERNAL_PATHS)[number],
+    deviceId: string,
+    token: string,
+  ): Promise<{ status: number; data: unknown }> {
+    if (!EXTERNAL_PATHS.includes(path)) throw new Error("Unknown API endpoint");
+    if (path.includes("{id}") && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(deviceId)) {
+      throw new ApiError(0, "Enter a device UUID from GET /devices.");
+    }
+    const response = await this.#fetch(`${API_BASE}/external${path.replace("{id}", deviceId)}`, {
+      method: "GET",
+      headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+      credentials: "omit",
+      mode: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+    });
+    if (!response.ok) throw new ApiError(response.status, "External API request failed");
+    return { status: response.status, data: await response.json() };
   }
 
   /** Admin only. */
