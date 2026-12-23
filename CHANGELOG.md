@@ -2,11 +2,17 @@
 
 All notable changes, newest first. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version (0.2) may change behaviour, and its notes say how to upgrade.
 
-## Unreleased
+<a id="v0.2.2"></a>
+
+## Unreleased (0.2.2)
 
 - **Behaviour change:** Login and the admin CLI commands `reset-password` and `unlock` now ignore username case. For example, you can sign in to `Admin` as `admin`. Vantage still stores and displays usernames as entered and already prevents new accounts from differing only in case. If accounts created before 0.1.0 differ only in case, use the exact capitalisation of each username. Any other capitalisation matches none of them. Nothing to change on upgrade.
-- A slow or locked database no longer freezes the whole backend (a follow-up to #177). Alert evaluation, notification delivery, the self-check's system alerts, the master-key check, the dashboard's live traffic rate and the `/metrics` scrape now make their database calls on their own threads instead of on the backend's event loop. Before, any of them waiting on the database (a full connection pool, a row lock, SQLite's busy wait) stalled every request with it, `/healthz/live` included. Now that wait stalls only the task that's waiting. An evaluator stuck in the database fires "Alert evaluation stopped" and is restarted on a fresh thread. Nothing to change on upgrade.
+- A slow or locked database no longer freezes the whole backend (a follow-up to #177). Alert evaluation, notification delivery, the self-check's system alerts, the master-key check, the dashboard's live traffic rate and the `/metrics` scrape now make their database calls on their own threads instead of on the backend's event loop. Before, any of them waiting on the database (a full connection pool, a row lock, SQLite's busy wait) stalled every request with it, `/healthz/live` included. Now that wait stalls only the task that's waiting. An evaluator stuck in the database fires "Alert evaluation stopped" and is restarted on a fresh thread. Vantage's own alerts (Prometheus unreachable, metrics not collected, evaluator stalled, master key mismatch) are written one at a time, so a write that timed out can't land after a newer one, and an alert whose opening timed out is opened on the next check. Nothing to change on upgrade.
+- SNMP: a device that answers a walk with an OID that doesn't increase (a firmware bug that would loop forever) now fails the poll with "SNMP walk got an OID that does not increase" again. Newer pysnmp versions (7.1.38 and later, which a fresh image build installs) report it in their own way, which showed as a generic SNMP error. Nothing to change on upgrade.
+- Frontend image: nginx 1.31 (was 1.27). Its configuration is unchanged.
+- Frontend dependencies: react-router 7.18.8 and @tanstack/react-query 5.108.9. Build and test tooling: vite 8.4.4 (a critical advisory in vite's development server, which Vantage's images don't run), TypeScript 5.9, semver, tailwindcss, ESLint and Prettier updates, none of them part of the image's served files. Backend: `cryptography` may now be 51.x.
 - Frontend test tooling: jsdom 31 (GHSA-wp8c-jm64-5g84 in parse5, high; used only by the frontend tests, not part of the image's served files). Building the frontend from source now needs Node 22.22.2 or later (was 22.12); the images already build with the newest Node 22.
+- Upgrading needs no action: pull both images and recreate the stack. No migration, no setting or compose change.
 
 <a id="v0.2.1"></a>
 
