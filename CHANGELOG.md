@@ -4,7 +4,7 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 
 <a id="v0.2.2"></a>
 
-## Unreleased (0.2.2)
+## 0.2.2 (2026-12-26)
 
 - **Behaviour change:** Login and the admin CLI commands `reset-password` and `unlock` now ignore username case. For example, you can sign in to `Admin` as `admin`. Vantage still stores and displays usernames as entered and already prevents new accounts from differing only in case. If accounts created before 0.1.0 differ only in case, use the exact capitalisation of each username. Any other capitalisation matches none of them. Nothing to change on upgrade.
 - A slow or locked database no longer freezes the whole backend (a follow-up to #177). Alert evaluation, notification delivery, the self-check's system alerts, the master-key check, the dashboard's live traffic rate and the `/metrics` scrape now make their database calls on their own threads instead of on the backend's event loop. Before, any of them waiting on the database (a full connection pool, a row lock, SQLite's busy wait) stalled every request with it, `/healthz/live` included. Now that wait stalls only the task that's waiting. An evaluator stuck in the database fires "Alert evaluation stopped" and is restarted on a fresh thread. Vantage's own alerts (Prometheus unreachable, metrics not collected, evaluator stalled, master key mismatch) are written one at a time, so a write that timed out can't land after a newer one, and an alert whose opening timed out is opened on the next check. Nothing to change on upgrade.
