@@ -9,7 +9,9 @@ Use HTTPS over a trusted network or VPN. Store the token in your client's
 secret store. Send `Authorization: Bearer <token>` on each request. Never
 put tokens in URLs. Each token covers the whole installation for its selected
 scopes. Use separate tokens for different clients so you can revoke them
-independently. Logging out of the dashboard does not revoke a token.
+independently. Logging out of the dashboard does not revoke a token. Tokens belong to the
+installation, not to the admin who created them: deleting that admin's account
+does not revoke them. Revoke tokens you no longer need in Settings → API Access.
 
 ## Routes
 

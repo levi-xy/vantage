@@ -150,10 +150,11 @@ def test_maintenance_and_key_mismatch(admin: TestClient, session: Session) -> No
     assert check is not None
     check.value = key_check.seal(SecretBox(OTHER_KEY))
     session.commit()
+    # Only a hash is stored, so a key mismatch blocks neither creating nor revoking.
     response = admin.post(TOKENS, json={**BODY, "token": "vnt_" + "c" * 64})
-    assert response.status_code == 503 and response.json()["reason"] == "key_mismatch"
+    assert response.status_code == 201
     assert admin.delete(path).status_code == 204
-    assert admin.get(TOKENS).json() == []
+    assert [row["id"] for row in admin.get(TOKENS).json()] == [response.json()["id"]]
 
 
 def test_limit_invalid_attempts_and_valid_token_use(admin: TestClient) -> None:

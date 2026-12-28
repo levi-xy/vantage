@@ -22,8 +22,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import AdminDep, ClientAddressDep, DbDep
-from app.api.instances import SecretBoxDep
-from app.core import audit, key_check
+from app.core import audit
 from app.core.auth import LoginRateLimiter
 from app.core.db import utcnow
 from app.models import ApiToken
@@ -102,8 +101,9 @@ def list_tokens(_auth: AdminDep, db: DbDep) -> list[TokenView]:
 
 
 @router.post("", status_code=201)
-def create_token(body: TokenCreate, auth: AdminDep, db: DbDep, box: SecretBoxDep) -> TokenView:
-    key_check.require(db, box)
+def create_token(body: TokenCreate, auth: AdminDep, db: DbDep) -> TokenView:
+    # Not a secret write: only the token's hash is stored, nothing is encrypted, so a
+    # master key mismatch doesn't block it.
     row = ApiToken(
         name=body.name,
         scopes=body.scopes,
