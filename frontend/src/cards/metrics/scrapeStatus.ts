@@ -3,9 +3,16 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Instance, InstanceStatus, QueryResult } from "../../api";
 import { useApiClient } from "../../app/session";
-import { parseValue } from "./promql";
+import { useQueryUnavailable } from "../useQueryUnavailable";
+import { freshFor, SCRAPE_INTERVAL_SECONDS } from "./freshness";
 
-const SCRAPE_UP_QUERY = 'max by (vantage_instance_id) (up{vantage_instance_id!=""})';
+// An instant query stamps its answer with the evaluation time. Check the original
+// sample time in Prometheus, per target, before taking the best result per device.
+const UP = 'up{vantage_instance_id!=""}';
+const SAMPLE_TIME = `timestamp(${UP})`;
+const SCRAPE_UP_QUERY =
+  `max by (vantage_instance_id) (${UP} and (${SAMPLE_TIME} <= time())` +
+  ` and (${SAMPLE_TIME} > time() - ${freshFor(SCRAPE_INTERVAL_SECONDS)}))`;
 const REFETCH_MS = 30_000;
 
 type State = InstanceStatus["state"];
@@ -15,7 +22,8 @@ export function scrapeStates(result: QueryResult | undefined): Map<string, State
   const states = new Map<string, State>();
   for (const s of result?.series ?? []) {
     const id = s.labels.vantage_instance_id;
-    if (id) states.set(id, parseValue(s.values[0]?.[1]) === 1 ? "up" : "down");
+    const value = s.values[0]?.[1];
+    if (id && (value === "1" || value === "0")) states.set(id, value === "1" ? "up" : "down");
   }
   return states;
 }
@@ -45,19 +53,19 @@ function useScrapeQuery(needed: number) {
 }
 
 export function useScrapeStates(instances: (Instance | undefined)[]): Map<string, State> {
-  return scrapeStates(useScrapeQuery(instances.filter(needsScrapeState).length).data);
+  return useScrapeStatus(instances).states;
 }
 
 /** For the health status: also says whether Prometheus answered. */
 export function useScrapeStatus(instances: (Instance | undefined)[]): ScrapeStatus {
   const needed = instances.filter(needsScrapeState).length;
   const query = useScrapeQuery(needed);
+  const failed = useQueryUnavailable(query);
   return {
-    // A failed refetch keeps the last answer in `data`; it isn't current, so it isn't used.
-    states: query.isError ? new Map() : scrapeStates(query.data),
+    states: failed ? new Map() : scrapeStates(query.data),
     needed,
-    pending: needed > 0 && query.isPending,
-    failed: needed > 0 && query.isError,
+    pending: needed > 0 && !failed && query.isPending,
+    failed: needed > 0 && failed,
   };
 }
 

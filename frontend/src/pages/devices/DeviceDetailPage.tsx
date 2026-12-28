@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { ApiError } from "../../api";
-import type { AlertEvent, CardSpec, Instance } from "../../api";
+import type { CardSpec, Instance } from "../../api";
 import { deviceColor } from "../../app/deviceColors";
 import { useApiClient, useUser } from "../../app/session";
 import { DeviceColorIcon, deviceTypeLabel } from "../../cards/metrics/CardHeader";
@@ -124,8 +124,8 @@ function Header({ instance }: { instance: Instance }) {
 function OpenAlerts({ instanceId }: { instanceId: string }) {
   const now = useNow();
   // The query the dashboard shares: kept fresh by /ws pushes and a refetch interval.
-  const alerts = useOpenAlerts();
-  const mine: AlertEvent[] = (alerts.data ?? []).filter((e) => e.instance_id === instanceId);
+  const alerts = useOpenAlerts(instanceId);
+  const mine = alerts.data;
   return (
     <section aria-label="Open alerts" className="mb-4">
       <div className="mb-2 flex items-baseline justify-between gap-2">
@@ -136,9 +136,9 @@ function OpenAlerts({ instanceId }: { instanceId: string }) {
       </div>
       {alerts.isError ? (
         <p role="alert" className={alertError}>
-          {errorText(alerts.error)}
+          Could not load the open alerts.
         </p>
-      ) : alerts.isPending ? (
+      ) : !mine ? (
         <p role="status" className="text-sm text-muted">
           Loading…
         </p>

@@ -100,6 +100,25 @@ describe("problems", () => {
 });
 
 describe("dashboard summary tiles", () => {
+  it("includes unknown scrape targets in the device total and excludes disabled devices", async () => {
+    const up = exampleInstance();
+    const unknown = exampleInstance({
+      id: "scraped",
+      type_id: "linux_host",
+      status: { ...up.status, state: "unknown" },
+    });
+    const backend = fakeBackend({
+      session: exampleMe("viewer"),
+      routes: {
+        "GET /instances": () => json([up, unknown, { ...unknown, id: "disabled", enabled: false }]),
+      },
+    });
+    renderApp("/", backend);
+    const devices = await screen.findByRole("group", { name: "Devices" });
+    expect(await within(devices).findByText("1/2")).toBeInTheDocument();
+    expect(within(devices).getByText("1 unknown")).toBeInTheDocument();
+  });
+
   it("shows the tiles, with WAN from a fleet query", async () => {
     const backend = fakeBackend({
       session: exampleMe("admin"),

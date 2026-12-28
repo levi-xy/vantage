@@ -1,6 +1,8 @@
 """Read-only device and alert snapshots for scoped external API tokens."""
 
 from collections import Counter, defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -13,7 +15,7 @@ from app.api.api_tokens import require_scope
 from app.api.deps import DbDep
 from app.api.external_metrics import Device, DeviceMetrics, Readings
 from app.core.db import utcnow
-from app.models import OPEN_STATES, AlertEvent, AlertState, EventSource, Instance
+from app.models import OPEN_STATES, AlertEvent, AlertState, EventSource, Instance, SystemKind
 
 router = APIRouter(prefix="/external")
 ReadingsDep = Annotated[Readings, Depends()]
@@ -76,26 +78,53 @@ def _device(id: UUID, db: DbDep) -> Device:
     return Device.model_validate(row)
 
 
-def _counts(db: DbDep) -> dict[UUID | None, Counter[str]]:
-    counts: dict[UUID | None, Counter[str]] = defaultdict(Counter)
-    for device_id, severity, n in db.execute(
-        select(AlertEvent.instance_id, AlertEvent.severity, func.count())
-        .where(AlertEvent.state.in_(OPEN_STATES))
-        .group_by(AlertEvent.instance_id, AlertEvent.severity)
+@dataclass
+class _OpenAlerts:
+    by_severity: Counter[str] = field(default_factory=Counter)
+    has_critical_issue: bool = False
+
+
+def _counts(db: DbDep) -> dict[UUID | None, _OpenAlerts]:
+    counts: dict[UUID | None, _OpenAlerts] = defaultdict(_OpenAlerts)
+    columns = (
+        AlertEvent.instance_id,
+        AlertEvent.severity,
+        AlertEvent.state,
+        AlertEvent.source,
+        AlertEvent.system_kind,
+    )
+    for device_id, severity, state, source, kind, n in db.execute(
+        select(*columns, func.count()).where(AlertEvent.state.in_(OPEN_STATES)).group_by(*columns)
     ):
-        counts[device_id][severity] = n
+        alerts = counts[device_id]
+        alerts.by_severity[severity] += n
+        # As in problems.ts and health.ts, NO DATA always warns and system health
+        # depends on the kind, even though every system event is stored as critical.
+        if state == AlertState.FIRING and (
+            (source == EventSource.RULE and severity == "critical")
+            or (source == EventSource.SYSTEM and kind == SystemKind.KEY_MISMATCH)
+        ):
+            alerts.has_critical_issue = True
     db.commit()
     return counts
 
 
-def _summary(devices: list[Device], alerts: Counter[str], now: datetime) -> Summary:
+CountsDep = Annotated[dict[UUID | None, _OpenAlerts], Depends(_counts)]
+
+
+def _summary(devices: list[Device], counts: Iterable[_OpenAlerts], now: datetime) -> Summary:
     totals = Counter(d.status for d in devices)
+    alerts: Counter[str] = Counter()
+    critical = False
+    for group in counts:
+        alerts.update(group.by_severity)
+        critical |= group.has_critical_issue
     status: Literal["critical", "warning", "unknown", "ok"]
-    if alerts["critical"]:
+    if critical or totals["offline"]:
         status = "critical"
-    elif alerts["warning"] or totals["offline"]:
+    elif alerts or any(d.enabled and d.status == "unknown" for d in devices):
         status = "warning"
-    elif not totals["online"] or any(d.enabled and d.status == "unknown" for d in devices):
+    elif not totals["online"]:
         status = "unknown"
     else:
         status = "ok"
@@ -119,13 +148,10 @@ async def overall_status(
     token: Annotated[str, Depends(require_scope("status"))],
     readings: ReadingsDep,
     devices: Annotated[list[Device], Depends(_devices)],
-    counts: Annotated[dict[UUID | None, Counter[str]], Depends(_counts)],
+    counts: CountsDep,
 ) -> Summary:
     await readings.populate(token, devices)
-    alerts: Counter[str] = Counter()
-    for count in counts.values():
-        alerts.update(count)
-    return _summary(devices, alerts, utcnow())
+    return _summary(devices, counts.values(), utcnow())
 
 
 @router.get("/devices")
@@ -177,7 +203,7 @@ async def list_sites(
     token: Annotated[str, Depends(require_scope("sites"))],
     readings: ReadingsDep,
     devices: Annotated[list[Device], Depends(_devices)],
-    counts: Annotated[dict[UUID | None, Counter[str]], Depends(_counts)],
+    counts: CountsDep,
 ) -> list[Site]:
     await readings.populate(token, devices)
     groups: dict[str | None, list[Device]] = defaultdict(list)
@@ -186,8 +212,6 @@ async def list_sites(
     now = utcnow()
     sites = []
     for name, members in sorted(groups.items(), key=lambda item: item[0] or ""):
-        alerts: Counter[str] = Counter()
-        for device in members:
-            alerts.update(counts[device.id])
+        alerts = (counts[device.id] for device in members)
         sites.append(Site(name=name, **_summary(members, alerts, now).model_dump()))
     return sites

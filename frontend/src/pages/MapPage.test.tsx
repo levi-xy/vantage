@@ -22,7 +22,12 @@ beforeEach(() => {
 
 const XSS = "<img src=x onerror=alert(1)>";
 
-function instance(id: string, name: string, type: string, state: "up" | "down"): Instance {
+function instance(
+  id: string,
+  name: string,
+  type: string,
+  state: Instance["status"]["state"],
+): Instance {
   return {
     id,
     type_id: type,
@@ -186,6 +191,28 @@ describe("map page", () => {
     await waitFor(() =>
       expect(canvas.querySelector('[data-cable="c1"]')).toHaveAttribute("data-up", "true"),
     );
+  });
+
+  it("shows unknown devices and a neutral cable when there are no recent scrapes", async () => {
+    const api = fakeBackend({
+      session: exampleMe("viewer"),
+      routes: {
+        "GET /maps": () => json([{ id: 1, name: "Home", position: 0 }]),
+        "GET /maps/1": () => json(mapOut(DOC)),
+        "GET /instances": () =>
+          json([
+            instance("i-edge", "edge-fw", "pfsense", "unknown"),
+            instance("i-core", "core-host", "linux_host", "unknown"),
+          ]),
+      },
+    });
+    renderApp("/map", api);
+    const canvas = await screen.findByRole("region", { name: "Network map" });
+    expect(await within(canvas).findAllByText("UNKNOWN")).toHaveLength(2);
+    expect(canvas.querySelector('[data-cable="c1"]')).not.toHaveAttribute("data-up");
+    fireEvent.focus(within(canvas).getByRole("button", { name: /^Cable .* to /i }));
+    const tooltip = await within(canvas).findByRole("tooltip");
+    expect(within(tooltip).getByText("UNKNOWN")).toBeInTheDocument();
   });
 
   it("turns a DOWN device's box and its cable red", async () => {

@@ -82,9 +82,7 @@ export function CableCard({
       <div className="font-medium">{end(state.ends[1])}</div>
       <div className="mt-1.5 flex items-center gap-2 text-muted">
         {cable.speed && <span>{speedLabel(cable.speed)}</span>}
-        <b className={state.down ? "text-crit-text" : "text-ok-text"}>
-          {state.down ? "DOWN" : "UP"}
-        </b>
+        <StatusWord state={state.down ? "down" : state.up ? "up" : "unknown"} />
         {state.rate && <RateLine rate={state.rate} />}
       </div>
       {state.rate && (

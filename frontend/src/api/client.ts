@@ -145,7 +145,7 @@ export class ApiClient {
   }
 
   /** Low-level request. `path` is relative to /api/v1 and must start with a single "/". */
-  async request<T>(method: Method, path: string, body?: unknown): Promise<T> {
+  async request<T>(method: Method, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     if (!path.startsWith("/") || path.startsWith("//") || path.includes("://")) {
       throw new Error(`API path must be relative to ${API_BASE}`);
     }
@@ -157,6 +157,7 @@ export class ApiClient {
     try {
       response = await this.#fetch(API_BASE + path, {
         method,
+        signal,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         // The session is an httpOnly cookie: sent to our own origin, never anywhere else.
@@ -326,22 +327,52 @@ export class ApiClient {
   }
 
   /** Alert history, newest first; `state` filters to firing, no data or resolved. */
-  alertEvents(query: AlertEventQuery = {}): Promise<AlertEvent[]> {
+  alertEvents(query: AlertEventQuery = {}, signal?: AbortSignal): Promise<AlertEvent[]> {
     const params = new URLSearchParams();
     if (query.limit !== undefined) params.set("limit", String(query.limit));
     if (query.before_id !== undefined) params.set("before_id", String(query.before_id));
     if (query.state !== undefined) params.set("state", query.state);
     const qs = params.toString();
-    return this.request("GET", qs ? `/alerts/events?${qs}` : "/alerts/events");
+    return this.request("GET", qs ? `/alerts/events?${qs}` : "/alerts/events", undefined, signal);
   }
 
-  /** Open alerts (firing and no data), newest first; at most `limit` of each state. */
-  async openAlertEvents(limit: number): Promise<AlertEvent[]> {
-    const [firing, noData] = await Promise.all([
-      this.alertEvents({ state: "firing", limit }),
-      this.alertEvents({ state: "no_data", limit }),
-    ]);
-    const byId = new Map([...firing, ...noData].map((e) => [e.id, e] as const));
+  /** Fetch every page of both open states. A failed page invalidates the whole refresh. */
+  async openAlertEvents(limit: number, signal?: AbortSignal): Promise<AlertEvent[]> {
+    if (!Number.isInteger(limit) || limit < 1) throw new RangeError("Invalid alert page size");
+    const byId = new Map<number, AlertEvent>();
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    if (signal?.aborted) cancel();
+    signal?.addEventListener("abort", cancel);
+    const load = async (state: "firing" | "no_data") => {
+      let before: number | undefined;
+      for (;;) {
+        if (controller.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+        const page = await this.alertEvents({ state, limit, before_id: before }, controller.signal);
+        if (!Array.isArray(page)) throw new Error("Invalid alert page");
+        // A state change between requests can put the same event in both lists.
+        for (const event of page) {
+          if (
+            !Number.isSafeInteger(event.id) ||
+            event.id < 1 ||
+            (before !== undefined && event.id >= before)
+          ) {
+            throw new Error("Invalid alert page");
+          }
+          byId.set(event.id, event);
+        }
+        if (page.length < limit) return;
+        before = page.at(-1)?.id;
+      }
+    };
+    try {
+      await Promise.all([load("firing"), load("no_data")]);
+    } catch (error) {
+      cancel();
+      throw error;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
     return [...byId.values()].sort((a, b) => b.id - a.id);
   }
 

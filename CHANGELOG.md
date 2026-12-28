@@ -4,6 +4,8 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 
 ## Unreleased
 
+- **Behaviour change:** The dashboard checks all pages of open alerts so older critical alerts remain visible. Failed refreshes no longer imply an all-clear, and missing or stale Prometheus scrape results show as unknown. External health summaries now use the dashboard’s severity rules for offline devices and open events. No upgrade steps are required for these reporting changes.
+
 - Administrators can create scoped read-only tokens in **Settings → API Access**. The [external API](docs/EXTERNAL-API.md) reports health, inventory, current metrics, open alerts and sites. Existing installations start with no tokens.
 - **Behaviour change:** Migration `0016` adds API token storage at startup. Take a backup before upgrading. The Vantage CLI excludes API tokens from backups and clears them on restore, so issue replacements after a restore. To roll back, use the previous version with the pre-upgrade backup.
 

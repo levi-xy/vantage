@@ -6,7 +6,7 @@
 // Only problems get a colour: FIRING critical in the critical tone, warning severity and
 // NO DATA amber. RESOLVED rows and history are muted plain text.
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { Link } from "react-router";
 import { ApiError } from "../../api";
@@ -19,6 +19,7 @@ import type {
 } from "../../api";
 import { useApiClient, useUser } from "../../app/session";
 import { ALERTS_KEY } from "../../app/live";
+import { useOpenAlerts } from "../../cards/openAlerts";
 import { ageText, clockTime } from "../../cards/problems";
 import { EmptyState } from "../../components/PageHeader";
 import { alertError, buttonSecondary } from "../../components/styles";
@@ -30,7 +31,6 @@ import { SectionHeader, Tag } from "./ui";
 import { formatDateTime } from "../../app/time";
 
 const PAGE = 50;
-const FIRING_LIMIT = 200;
 
 const END_REASONS: Record<AlertEndReason, string> = {
   recovered: "recovered",
@@ -374,10 +374,7 @@ export function EventsSection() {
   const now = useNow();
   const instances = useInstances();
   const names = new Map((instances.data ?? []).map((i) => [i.id, i.name] as const));
-  const firing = useQuery({
-    queryKey: [...ALERTS_KEY, "open"],
-    queryFn: () => api.openAlertEvents(FIRING_LIMIT),
-  });
+  const firing = useOpenAlerts();
   const history = useInfiniteQuery({
     queryKey: [...ALERTS_KEY, "history"],
     initialPageParam: undefined as number | undefined,
@@ -389,12 +386,12 @@ export function EventsSection() {
   return (
     <>
       <section aria-labelledby="firing-title" className="space-y-2.5">
-        <SectionHeader id="firing-title" title="Open now" count={firing.data?.length} />
+        <SectionHeader id="firing-title" title="Open now" count={firing.count} />
         {firing.isError ? (
           <p role="alert" className={alertError}>
             Could not load the open alerts.
           </p>
-        ) : firing.isPending ? (
+        ) : !firing.data ? (
           <p role="status" className="text-sm text-muted">
             Loading…
           </p>

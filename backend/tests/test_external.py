@@ -17,7 +17,7 @@ from app.core.crypto import SecretBox
 from app.core.db import utcnow
 from app.integrations.base import Sample
 from app.main import create_app
-from app.models import AlertEvent, AlertState, ApiToken, EventSource, Instance, Role
+from app.models import AlertEvent, AlertState, ApiToken, EventSource, Instance, Role, SystemKind
 from app.query.proxy import PrometheusClient, QueryGate
 from tests.test_auth import ADMIN, PASSWORD, add_user
 from tests.test_query import PROM_URL, FakePrometheus
@@ -89,6 +89,8 @@ async def test_polled_device_health_and_metrics(
     store: MetricsStore = app.state.metrics_store
     store.track(device.id, {})
     assert (await client.get(path)).json()["status"] == "unknown"
+    assert (await client.get(f"{API}/status")).json()["status"] == "warning"
+    assert (await client.get(f"{API}/sites")).json()[0]["status"] == "warning"
     samples = [
         Sample(name="vantage_http_check_status_code", value=200, type="gauge"),
         Sample(name="vantage_http_check_bytes", value=42, type="counter"),
@@ -133,12 +135,15 @@ async def test_polled_device_health_and_metrics(
     for expected in ("online", "online", "offline"):
         store.record_failure(device.id, PRIVATE, at=now, duration_seconds=1)
         assert (await client.get(path)).json()["status"] == expected
-    assert (await client.get(f"{API}/status")).json()["status"] == "warning"
+    assert (await client.get(f"{API}/status")).json()["status"] == "critical"
+    assert (await client.get(f"{API}/sites")).json()[0]["status"] == "critical"
     assert (await client.get(f"{path}/metrics")).json()["metrics"] == [
         {"name": "vantage_instance_up", "value": 0}
     ]
     device.enabled = False
     session.commit()
+    assert (await client.get(f"{API}/status")).json()["status"] == "unknown"
+    assert (await client.get(f"{API}/sites")).json()[0]["status"] == "unknown"
     assert (await client.get(path)).json()["status"] == "unknown"
     assert (await client.get(f"{path}/metrics")).json() == {
         "id": str(device.id),
@@ -150,24 +155,104 @@ async def test_polled_device_health_and_metrics(
         assert (await client.get(f"{API}/devices/{uuid4()}{suffix}")).status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("severity", "state", "expected"),
+    [
+        ("critical", AlertState.FIRING, "critical"),
+        ("warning", AlertState.FIRING, "warning"),
+        ("info", AlertState.FIRING, "warning"),
+        ("critical", AlertState.NO_DATA, "warning"),
+        ("warning", AlertState.NO_DATA, "warning"),
+        ("info", AlertState.NO_DATA, "warning"),
+        ("critical", AlertState.RESOLVED, "ok"),
+    ],
+)
+async def test_rule_health_preserves_severity_counts(
+    app: FastAPI,
+    session: Session,
+    client: httpx.AsyncClient,
+    severity: str,
+    state: AlertState,
+    expected: str,
+) -> None:
+    device = Instance(name="Probe", type_id="http_check", site="Lab")
+    disabled = Instance(name="Disabled", type_id="http_check", site="Lab", enabled=False)
+    session.add_all([device, disabled])
+    session.flush()
+    store: MetricsStore = app.state.metrics_store
+    store.track(device.id, {})
+    store.record_success(device.id, device.type_id, [], at=utcnow(), duration_seconds=0.2)
+    session.add(
+        AlertEvent(
+            rule_name="Device alert",
+            severity=severity,
+            state=state,
+            started_at=utcnow(),
+            instance_id=device.id,
+            fingerprint=PRIVATE,
+        )
+    )
+    session.commit()
+    counts = {"critical": 0, "warning": 0, "info": 0}
+    if state != AlertState.RESOLVED:
+        counts[severity] = 1
+    overall = (await client.get(f"{API}/status")).json()
+    (site,) = (await client.get(f"{API}/sites")).json()
+    for result in (overall, site):
+        assert result["status"] == expected
+        assert result["alerts"] == counts
+        assert result["devices"] == {"total": 2, "online": 1, "offline": 0, "unknown": 1}
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        (SystemKind.KEY_MISMATCH, "critical"),
+        (SystemKind.PROMETHEUS_UNREACHABLE, "warning"),
+        (SystemKind.METRICS_NOT_COLLECTED, "warning"),
+        (SystemKind.EVALUATOR_STALLED, "warning"),
+    ],
+)
+async def test_system_health_without_devices(
+    session: Session, client: httpx.AsyncClient, kind: SystemKind, expected: str
+) -> None:
+    session.add(
+        AlertEvent(
+            rule_name="Monitoring",
+            severity="critical",
+            state=AlertState.FIRING,
+            started_at=utcnow(),
+            source=EventSource.SYSTEM,
+            system_kind=kind,
+            fingerprint=PRIVATE,
+        )
+    )
+    session.commit()
+    result = (await client.get(f"{API}/status")).json()
+    assert result["status"] == expected
+    assert result["alerts"] == {"critical": 1, "warning": 0, "info": 0}
+    assert (await client.get(f"{API}/sites")).json() == []
+
+
 async def test_open_alerts_and_site_counts(session: Session, client: httpx.AsyncClient) -> None:
     device = Instance(name="Box", type_id="http_check", site="Lab")
     session.add_all([device, Instance(name="Disabled", type_id="linux_host", enabled=False)])
     session.flush()
-    for severity, state in [
-        ("critical", AlertState.FIRING),
-        ("warning", AlertState.NO_DATA),
-        ("info", AlertState.FIRING),
-        ("critical", AlertState.RESOLVED),
+    for severity, state, source in [
+        ("critical", AlertState.FIRING, EventSource.SYSTEM),
+        ("critical", AlertState.NO_DATA, EventSource.RULE),
+        ("info", AlertState.FIRING, EventSource.RULE),
+        ("critical", AlertState.RESOLVED, EventSource.SYSTEM),
     ]:
-        system = severity == "critical"
+        system = source == EventSource.SYSTEM
         session.add(
             AlertEvent(
                 rule_name="Monitoring" if system else "Device alert",
                 severity=severity,
                 state=state,
                 started_at=utcnow(),
-                source=EventSource.SYSTEM if system else EventSource.RULE,
+                source=source,
+                system_kind=SystemKind.KEY_MISMATCH if system else None,
                 instance_id=None if system else device.id,
                 labels={"user": PRIVATE},
                 summary=PRIVATE,
@@ -190,12 +275,28 @@ async def test_open_alerts_and_site_counts(session: Session, client: httpx.Async
     }
     result = (await client.get(f"{API}/status")).json()
     assert result["status"] == "critical"
-    assert result["alerts"] == {"critical": 1, "warning": 1, "info": 1}
+    assert result["alerts"] == {"critical": 2, "warning": 0, "info": 1}
     assert result["devices"] == {"total": 2, "online": 0, "offline": 0, "unknown": 2}
     sites = (await client.get(f"{API}/sites")).json()
     assert [(s["name"], s["status"]) for s in sites] == [(None, "unknown"), ("Lab", "warning")]
-    assert sites[1]["alerts"] == {"critical": 0, "warning": 1, "info": 1}
+    assert sites[1]["alerts"] == {"critical": 1, "warning": 0, "info": 1}
     assert sites[0]["alerts"] == {"critical": 0, "warning": 0, "info": 0}
+
+    # A firing rule and a NO DATA rule with the same stored severity both count.
+    session.add(
+        AlertEvent(
+            rule_name="Another device alert",
+            severity="critical",
+            state=AlertState.FIRING,
+            started_at=utcnow(),
+            instance_id=device.id,
+            fingerprint=PRIVATE,
+        )
+    )
+    session.commit()
+    lab = (await client.get(f"{API}/sites")).json()[1]
+    assert lab["status"] == "critical"
+    assert lab["alerts"] == {"critical": 2, "warning": 0, "info": 1}
 
 
 async def test_scrape_timestamps_metrics_and_query_limits(

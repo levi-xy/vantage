@@ -34,7 +34,7 @@ A client configured with a known ID only needs `metrics`. Scopes are independent
 
 ```json
 {
-  "status": "warning",
+  "status": "critical",
   "devices": {"total": 12, "online": 11, "offline": 1, "unknown": 0},
   "alerts": {"critical": 0, "warning": 1, "info": 0},
   "updated_at": "2026-12-23T12:00:00Z"
@@ -43,14 +43,22 @@ A client configured with a known ID only needs `metrics`. Scopes are independent
 
 The first matching condition determines health.
 
-1. `critical` if any critical alert is open.
-2. `warning` if any warning is open or a device is offline.
-3. `unknown` if no device is enabled or any enabled device has unknown health.
+1. `critical` if an enabled device is offline, a critical rule is firing, or
+   Vantage reports a master-key mismatch.
+2. `warning` if any other alert is open or an enabled device has unknown health.
+   This includes informational alerts, rules in `no_data` and other system alerts.
+3. `unknown` if no devices are enabled and there are no open alerts.
 4. `ok` otherwise.
 
-An informational alert contributes to the counts only. Disabled devices count
-toward total and unknown but do not by themselves lower a healthy site's status.
-The summary timestamp is the time of the calculation. Use the device timestamps
+Alert counts use the stored severity, even when a rule is in `no_data`.
+For example, one critical rule with missing data contributes to
+`alerts.critical` but gives a warning until the condition can be evaluated
+again. Use `status` for a status light. The dashboard also reports issues
+local to the browser connection and notification delivery that this
+snapshot does not measure.
+
+Disabled devices count toward total and unknown but do not by themselves
+lower a healthy site's status. The summary timestamp is the time of the calculation. Use the device timestamps
 to check when data was collected.
 
 Each site has `name`, `status`, `devices` and `alerts`, plus `updated_at`. A null name means

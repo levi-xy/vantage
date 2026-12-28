@@ -133,6 +133,49 @@ describe("ApiClient requests", () => {
   });
 });
 
+describe("open alert pages", () => {
+  it("pages both states independently, merging by id newest first even across a state change", async () => {
+    const { client, fetchMock } = setup(
+      json([{ id: 8 }, { id: 6 }]),
+      json([{ id: 7 }, { id: 5 }]),
+      json([{ id: 5 }]),
+      json([{ id: 3 }, { id: 2 }]),
+      json([]),
+    );
+    const events = await client.openAlertEvents(2);
+    expect(events.map((e) => e.id)).toEqual([8, 7, 6, 5, 3, 2]);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `${API_BASE}/alerts/events?limit=2&state=firing`,
+      `${API_BASE}/alerts/events?limit=2&state=no_data`,
+      `${API_BASE}/alerts/events?limit=2&before_id=6&state=firing`,
+      `${API_BASE}/alerts/events?limit=2&before_id=5&state=no_data`,
+      `${API_BASE}/alerts/events?limit=2&before_id=2&state=no_data`,
+    ]);
+  });
+
+  it("rejects a zero page size before sending a request", async () => {
+    const { client, fetchMock } = setup();
+    await expect(client.openAlertEvents(0)).rejects.toThrow(RangeError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a repeated page instead of returning partial data or looping", async () => {
+    const { client, fetchMock } = setup(json([]), json([{ id: 2 }]), json([{ id: 2 }]));
+    await expect(client.openAlertEvents(1)).rejects.toThrow("Invalid alert page");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("cancels both states and stops requesting more pages when the query is cancelled", async () => {
+    const { client, fetchMock } = setup(json([{ id: 2 }]), json([{ id: 1 }]));
+    const controller = new AbortController();
+    const result = client.openAlertEvents(1, controller.signal);
+    controller.abort();
+    await expect(result).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetchMock.mock.calls) expect(init?.signal?.aborted).toBe(true);
+  });
+});
+
 describe("ApiClient CSRF", () => {
   it.each(["POST", "PUT", "PATCH", "DELETE"] as const)(
     "sends the token from the session on %s",

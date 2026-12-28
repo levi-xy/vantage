@@ -194,9 +194,27 @@ The first tab is the main dashboard, shown at `/`. New devices add their cards t
 
 One column in reading order, each card as tall as its content. The small summary cards (Devices healthy, Active alerts, WAN status) sit two per row. A **Dashboard** menu switches between dashboards. There is no edit mode on a phone.
 
+### How does the dashboard judge health?
+
+The health indicator and device pages check all open alerts, including
+older alerts during a burst of failures. If the alert refresh fails, the
+dashboard hides the count until the next successful refresh. The **Devices**
+card counts all enabled devices. If one is up and one is unknown, it shows
+**1/2 up** and flags the unknown device.
+
+For devices monitored through Prometheus, Vantage checks scrape results
+less than 90 seconds old. A recent failed scrape shows **DOWN**. If the
+query fails or there is no recent result, the device shows **UNKNOWN**.
+On the map, a cable with no known state also shows **UNKNOWN** in its
+tooltip.
+
+A device that is down, a firing critical rule or a master-key mismatch
+makes the overall status **Critical**. Other open alerts, including
+**NO DATA**, give a **Warning** unless a critical problem takes priority.
+
 ### What do the card headers say?
 
-The header shows the device's name and colour, its type, and a state: **UP**, **DOWN 12m** (how long), **NO DATA** (the values shown are old, or none arrived) or **PENDING**. A subtitle says "no data since 14:02" when the values are old. A card can also name its own problem, such as **100% LOSS** on a Ping check.
+The header shows the device's name and colour, its type, and a state: **UP**, **DOWN 12m** (how long), **NO DATA** (the values shown are old, or none arrived) **PENDING** or **UNKNOWN**. A subtitle says "no data since 14:02" when the values are old. A card can also name its own problem, such as **100% LOSS** on a Ping check.
 
 ---
 

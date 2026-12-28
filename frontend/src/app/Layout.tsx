@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { ReactNode, RefObject } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import type { Role } from "../api";
-import { OPEN_ALERTS_LIMIT, useOpenAlerts } from "../cards/openAlerts";
+import { useOpenAlerts } from "../cards/openAlerts";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { systemAlertCause, systemAlertText } from "./health";
 import { useDeliveryStatus } from "./deliveryStatus";
@@ -61,7 +61,7 @@ const ROLE_LABELS: Record<Role, string> = { admin: "Admin", viewer: "Viewer" };
  * on every `/ws` alert push, so it is also the health status's heartbeat on every page.
  */
 function useOpenAlertCount(): number {
-  return useOpenAlerts().data?.length ?? 0;
+  return useOpenAlerts().count ?? 0;
 }
 
 const focusRing =
@@ -90,7 +90,7 @@ function AlertBadge({ count, className = "" }: { count: number; className?: stri
       className={`rounded-full bg-crit px-[7px] text-[11px] leading-[18px] font-semibold text-on-crit ${className}`}
     >
       <span className="sr-only">, </span>
-      {count >= OPEN_ALERTS_LIMIT ? `${OPEN_ALERTS_LIMIT}+` : count}
+      {count}
       <span className="sr-only"> open</span>
     </span>
   );

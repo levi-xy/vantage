@@ -21,6 +21,9 @@ export function StatusWord({ state }: { state: string | null }) {
   if (state === "down") {
     return <b className="text-[12px] font-bold text-crit-text">DOWN</b>;
   }
+  if (state === "unknown") {
+    return <b className="text-[12px] font-bold text-muted">UNKNOWN</b>;
+  }
   return null;
 }
 
