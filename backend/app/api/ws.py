@@ -2,9 +2,9 @@
 
 Authenticated by the same session cookie as the HTTP API (same expiry and idle rules,
 re-checked while the socket is open). The Origin header must match the Host the browser
-used, or be a host the admin listed in ``VANTAGE_PUBLIC_HOSTS`` (a reverse proxy may
-rewrite Host); this stops cross-site WebSocket hijacking. A refused handshake logs one
-WARNING per reason per minute. The client can only send ``ping``.
+used, or be a host the admin listed in Settings → Network or ``VANTAGE_PUBLIC_HOSTS`` (a
+reverse proxy may rewrite Host); this stops cross-site WebSocket hijacking. A refused
+handshake logs one WARNING per reason per minute. The client can only send ``ping``.
 """
 
 import asyncio
@@ -24,6 +24,7 @@ from app.collectors.hub import EventHub, Subscriber
 from app.core.auth import session_id
 from app.core.config import _split_host
 from app.core.db import utcnow
+from app.core.network_settings import NetworkState
 from app.models import UserSession
 
 log = logging.getLogger(__name__)
@@ -57,11 +58,18 @@ def _warn_refused(reason: str, ws: WebSocket) -> None:
     log.warning(
         "WebSocket handshake refused: %s (Origin host %r, Host header %r). Behind a reverse "
         "proxy, pass the original Host header and WebSocket upgrades, and list the name in "
-        "VANTAGE_PUBLIC_HOSTS; see docs/OPERATIONS.md, Reverse proxy",
+        "Settings → Network (or VANTAGE_PUBLIC_HOSTS); see docs/OPERATIONS.md, Reverse proxy",
         reason,
         origin,
         host,
     )
+
+
+def _refused(network: NetworkState, reason: str, ws: WebSocket) -> None:
+    """Log it (rate-limited) and keep it for Settings → Network's check."""
+    _warn_refused(reason, ws)
+    origin = urlsplit(ws.headers.get("origin") or "").netloc
+    network.note_ws_refusal(reason, origin, ws.headers.get("host") or "")
 
 
 def _origin_listed(origin: str, public_hosts: tuple[str, ...]) -> bool:
@@ -102,7 +110,7 @@ def origin_refusal(ws: WebSocket, public_hosts: tuple[str, ...] = ()) -> str | N
         return None
     if public_hosts and _origin_listed(origin, public_hosts):
         return None
-    return "Origin doesn't match Host and isn't listed in VANTAGE_PUBLIC_HOSTS"
+    return "Origin doesn't match Host and isn't a listed public host"
 
 
 def session_valid(factory: sessionmaker[Session], token: str, idle_minutes: int) -> bool:
@@ -153,19 +161,20 @@ async def live(ws: WebSocket) -> None:
     settings = ws.app.state.settings
     hub: EventHub = ws.app.state.event_hub
     token = ws.cookies.get(cookie_name(settings))
-    reason = origin_refusal(ws, settings.public_hosts)
+    network: NetworkState = ws.app.state.network
+    reason = origin_refusal(ws, network.public_hosts)
     if reason is None and not token:
         reason = "no session cookie"
     if reason is None and token and len(token) > _MAX_TOKEN_LENGTH:
         reason = "oversized session cookie"
     if reason is not None or not token:
-        _warn_refused(reason or "no session cookie", ws)
+        _refused(network, reason or "no session cookie", ws)
         await ws.close(CLOSE_POLICY)  # before accept: the handshake answers 403
         return
     if not await run_in_threadpool(
         session_valid, ws.app.state.session_factory, token, settings.session_idle_minutes
     ):
-        _warn_refused("invalid or expired session", ws)
+        _refused(network, "invalid or expired session", ws)
         await ws.close(CLOSE_POLICY)
         return
     await ws.accept()

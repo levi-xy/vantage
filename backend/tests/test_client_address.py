@@ -186,7 +186,7 @@ def test_app_uses_header_only_from_trusted_peer(db_url: str, engine: Engine) -> 
         assert _seen(proxied, {"X-Real-IP": CLIENT_A}) == CLIENT_A
         assert _seen(proxied, {"X-Real-IP": "garbage"}) == PROXY
         assert _seen(proxied) == PROXY
-        # X-Forwarded-For is never read.
+        # X-Forwarded-For is never read without an upstream proxy (Settings → Network).
         assert _seen(proxied, {"X-Forwarded-For": CLIENT_A}) == PROXY
     with _client(db_url, "192.0.2.99") as direct:
         assert _seen(direct, {"X-Real-IP": CLIENT_A, "X-Forwarded-For": CLIENT_A}) == "192.0.2.99"

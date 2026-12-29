@@ -2,6 +2,10 @@
 
 All notable changes, newest first. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version (0.2) may change behaviour, and its notes say how to upgrade.
 
+## Unreleased
+
+- New page **Settings → Network** (admins). **Your reverse proxy** takes the address of a proxy you run in front of Vantage (Nginx Proxy Manager, Traefik, Caddy…). Vantage then reads each visitor's own address from the proxy's `X-Forwarded-For`, so one visitor's failed logins no longer lock out everyone behind the proxy, and the audit log shows the real address. Before, every visitor behind such a proxy counted as the proxy, and nothing could change that. **Public host names** does what `VANTAGE_PUBLIC_HOSTS` does, without editing the compose file or restarting. **Check** shows how your browser's requests arrive and whether live updates get through, each problem with a fix. Ready-to-paste proxy config is filled in with your names. Both lists apply at once. Nothing to change on upgrade: with nothing saved, Vantage behaves as before, and a `VANTAGE_PUBLIC_HOSTS` set in the compose file still wins.
+
 <a id="v0.2.2"></a>
 
 ## 0.2.2 (2026-12-26)

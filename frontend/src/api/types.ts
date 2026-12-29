@@ -88,6 +88,42 @@ export interface PrometheusProbe {
   reason: PrometheusUnreachableReason | null;
 }
 
+/** `GET /settings/network` and the response of `PUT` (admin). */
+export interface NetworkSettings {
+  /** The admin's own reverse proxies in front of Vantage (CIDRs). */
+  upstream_proxies: string[];
+  /** The saved host names; ignored while `public_hosts_source` is "environment". */
+  public_hosts: string[];
+  public_hosts_source: "settings" | "environment";
+  /** `VANTAGE_PUBLIC_HOSTS`, which wins when set. */
+  environment_public_hosts: string[];
+}
+
+/** `PUT /settings/network`. */
+export interface NetworkSettingsUpdate {
+  upstream_proxies: string[];
+  public_hosts: string[];
+}
+
+/** `GET /settings/network/check`: what this request looked like when it arrived. */
+export interface NetworkCheck {
+  host: string;
+  /** Null when no host list is in effect (any name is accepted). */
+  host_listed: boolean | null;
+  forwarded_proto: string | null;
+  /** The address the request reached Vantage's web server from: the proxy, if any. */
+  proxy_address: string | null;
+  via_upstream_proxy: boolean;
+  forwarded_for_count: number;
+  client_address: string;
+  websocket: {
+    last_refusal_reason: string;
+    last_refusal_at: string;
+    origin_host: string;
+    host: string;
+  } | null;
+}
+
 /** `GET /users`, and the response of creating or updating one. Never carries a password or hash. */
 export interface UserInfo {
   id: number;

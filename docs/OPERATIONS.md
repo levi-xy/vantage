@@ -22,19 +22,23 @@ Vantage's web container (`frontend`) serves the dashboard on port 8443, HTTPS wi
 
 1. Pass **WebSocket upgrades** on `/api/v1/ws`. Without them the page works but shows **Live connection lost** and gets no live updates.
 2. Keep the **original `Host` header** (the name the browser used). Vantage compares it with the WebSocket's `Origin`, and `VANTAGE_PUBLIC_HOSTS` checks it too.
-3. Send `X-Forwarded-*` headers if you like; Vantage ignores them unless the proxy's address is in `VANTAGE_TRUSTED_PROXIES`.
+3. Send `X-Forwarded-For` (all the examples below do), and add the proxy's address under **Settings → Network → Your reverse proxy**. Vantage then counts failed logins per visitor and logs each visitor's own address. Without it, every visitor behind the proxy counts as the proxy, so one visitor's failed logins lock out the others. List the proxy's exact address: a client inside a listed range that reaches port 8443 directly could name its own address. (`VANTAGE_TRUSTED_PROXIES` is something else: it trusts only Vantage's own web container. Leave it alone.)
+
+**Settings → Network → Check** shows what Vantage received from your browser (the `Host`, the proxy's address, the address it sees you as) and whether the live connection gets through, each problem with a fix. The same page has ready-to-paste config for the proxies below, with your names filled in.
 
 Upstream address in the examples below: `https://10.0.0.5:8443` (the Docker host). The certificate is self-signed, so tell the proxy not to verify it for this hop, or set `VANTAGE_HTTPS=false` and use `http://10.0.0.5:8443`. If the proxy runs on the same host, set `VANTAGE_BIND_ADDRESS=127.0.0.1` so that only it can reach port 8443 (then don't list an `ip:8443` entry below, since nobody opens that address).
 
-### VANTAGE_PUBLIC_HOSTS
+### Public host names
 
-Set it in `.env` (then `docker compose up -d`) to every name **and** `host:port` the browser uses to open Vantage, comma-separated, including the server's IP if you also open it directly (only if port 8443 is reachable from your machines):
+List every name **and** `host:port` the browser uses to open Vantage, including the server's IP if you also open it directly (only if port 8443 is reachable from your machines). Either under **Settings → Network → Public host names**, one per line (applies at once; the page refuses a list without the name you're using, so you can't lock yourself out), or in `.env` (then `docker compose up -d`):
 
 ```
 VANTAGE_PUBLIC_HOSTS=vantage.example.com,10.0.0.5:8443
 ```
 
-Each address the browser uses, port included, must be listed. In the API's `Host` check an entry without a port allows any port; for the live connection's `Origin` it means the default port of the page's scheme (443 for https, 80 for http), so another web app on the same host at another port is refused. The backend answers 400 to API requests whose `Host` isn't listed. If the proxy rewrites `Host` (to the upstream's address), list that address too: a WebSocket whose `Origin` is a listed name is accepted even then. Unset, any `Host` is accepted, and the `Origin` must equal the `Host`.
+When `VANTAGE_PUBLIC_HOSTS` is set it wins, and the page shows its list read-only. It's also the way back in if a name changed after you saved the list: set the variable to the name you use, restart, then fix the list on the page.
+
+Each address the browser uses, port included, must be listed. In the API's `Host` check an entry without a port allows any port; for the live connection's `Origin` it means the default port of the page's scheme (443 for https, 80 for http), so another web app on the same host at another port is refused. The backend answers 400 to API requests whose `Host` isn't listed. If the proxy rewrites `Host` (to the upstream's address), list that address too: a WebSocket whose `Origin` is a listed name is accepted even then. With no list, any `Host` is accepted, and the `Origin` must equal the `Host`.
 
 ### Nginx Proxy Manager
 
@@ -102,7 +106,7 @@ server {
 
 ### Still "Live connection lost"?
 
-The backend logs one WARNING per minute and reason when it refuses the live connection (`docker compose logs backend`). It names the `Origin` host and the `Host` header it received, never the cookie. Typical causes: the `Host` seen differs from the browser's name (proxy rewriting it) and neither is the same as the `Origin` nor listed in `VANTAGE_PUBLIC_HOSTS`; the proxy drops the `Upgrade` headers; "no session cookie" (log in again).
+Run **Settings → Network → Check**: it opens a live connection and says whether it got through, and if Vantage refused it, why. The backend also logs one WARNING per minute and reason when it refuses the live connection (`docker compose logs backend`). It names the `Origin` host and the `Host` header it received, never the cookie. Typical causes: the `Host` seen differs from the browser's name (proxy rewriting it) and neither is the same as the `Origin` nor a listed public host name; the proxy drops the `Upgrade` headers; "no session cookie" (log in again).
 
 ## Standalone install
 

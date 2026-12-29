@@ -389,6 +389,12 @@ If the web app and the server come from different builds (different commits), a 
 
 Only needed when your Prometheus asks for one. **Settings → Prometheus** (admins) shows the address Vantage uses (set by `VANTAGE_PROMETHEUS_URL` in the compose file, read-only) and the mode. Under **Authentication** pick **None**, **Basic** (**User name** and **Password**) or **Bearer token**, then press **Save**. The password or token is never shown again: the page only says "set" or "not set", and leaving the field empty keeps the stored one. Changing between Basic and Bearer needs a new secret. **Test** sends a harmless query with the saved settings and tells you if Prometheus refused the login (check the user name and password or token) or can't be reached. It applies at once, no restart. Over plain `http://` the password or token travels unencrypted, and the page warns about it. Viewers don't see this page.
 
+### How do I set up Vantage behind a reverse proxy?
+
+**Settings → Network** (admins). Under **Your reverse proxy**, enter the address of the proxy in front of Vantage (Nginx Proxy Manager, Traefik, Caddy…), one per line, and press **Save**. Vantage then sees each visitor's own address, so one visitor's failed logins don't lock out the others. Under **Public host names**, list every name you open Vantage by (for example `vantage.example.com`, or `10.0.0.5:8443`); requests for any other name are refused. The page won't save a list that leaves out the name you're using right now. If the compose file sets `VANTAGE_PUBLIC_HOSTS`, its list is shown greyed out and wins. Both apply at once.
+
+**Check** shows how your browser's requests arrive: the name you used, whether a proxy forwarded them and whether it's listed, and whether live updates get through. Each problem comes with a fix. **Proxy configuration** gives ready-to-paste settings for Nginx Proxy Manager, Traefik, Caddy or plain nginx: pick yours and fill in the public name and the Vantage server's address. See [Reverse proxy](OPERATIONS.md#reverse-proxy) for details. Viewers don't see this page.
+
 ### Where do I see who changed what?
 
 **Settings → Audit log** lists every change, newest first: who (a user, **Admin CLI** or **System**), what, and the changed values. Passwords and tokens only ever appear as `<changed>`. **Load older entries** pages back.
@@ -408,7 +414,7 @@ A device only turns DOWN after several failed checks in a row; see [OPERATIONS.m
 
 ### The health status says "Live connection lost"
 
-Live updates are paused; the page still works and reconnects by itself. Behind a reverse proxy this usually means WebSocket upgrades or the original `Host` header aren't passed through. See [Reverse proxy](OPERATIONS.md#reverse-proxy) for working settings.
+Live updates are paused; the page still works and reconnects by itself. Behind a reverse proxy this usually means WebSocket upgrades or the original `Host` header aren't passed through. An admin can press **Check** in **Settings → Network** to see which. See [Reverse proxy](OPERATIONS.md#reverse-proxy) for working settings.
 
 ### A card or alert says NO DATA
 

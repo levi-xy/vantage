@@ -9,7 +9,11 @@ from fastapi import Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.auth import LoginRateLimiter, Passwords, csrf_matches, session_id
-from app.core.client_address import CLIENT_ADDRESS_HEADER, resolve_client_address
+from app.core.client_address import (
+    CLIENT_ADDRESS_HEADER,
+    FORWARDED_FOR_HEADER,
+    resolve_client_address,
+)
 from app.core.config import Settings
 from app.core.db import session_scope, utcnow
 from app.core.login_failures import UserLoginFailures
@@ -51,7 +55,8 @@ DbDep = Annotated[Session, Depends(get_db)]
 
 
 def get_client_address(request: Request, settings: SettingsDep) -> str:
-    """The real client's address: the TCP peer, or X-Real-IP when the peer is a trusted proxy.
+    """The real client's address: the TCP peer, or X-Real-IP when the peer is a trusted proxy,
+    then X-Forwarded-For when that address is an upstream proxy (Settings → Network).
 
     IPv6 clients come back as their /64 network (see app.core.client_address).
 
@@ -62,6 +67,8 @@ def get_client_address(request: Request, settings: SettingsDep) -> str:
         request.client.host if request.client else None,
         request.headers.getlist(CLIENT_ADDRESS_HEADER),
         settings.trusted_proxies,
+        request.headers.getlist(FORWARDED_FOR_HEADER),
+        request.app.state.network.upstream_proxies,
     )
 
 
