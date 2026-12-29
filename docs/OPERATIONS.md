@@ -22,7 +22,7 @@ Vantage's web container (`frontend`) serves the dashboard on port 8443, HTTPS wi
 
 1. Pass **WebSocket upgrades** on `/api/v1/ws`. Without them the page works but shows **Live connection lost** and gets no live updates.
 2. Keep the **original `Host` header** (the name the browser used). Vantage compares it with the WebSocket's `Origin`, and `VANTAGE_PUBLIC_HOSTS` checks it too.
-3. Send `X-Forwarded-For` (all the examples below do), and add the proxy's address under **Settings → Network → Your reverse proxy**. Vantage then counts failed logins per visitor and logs each visitor's own address. Without it, every visitor behind the proxy counts as the proxy, so one visitor's failed logins lock out the others. List the proxy's exact address: a client inside a listed range that reaches port 8443 directly could name its own address. The proxy must append the address it received the request from to `X-Forwarded-For` (all the examples below do; HAProxy needs `option forwardfor`); one that only passes the client's header on lets the client name any address. Don't list an address every visitor shows up as without a proxy, such as the Docker network's gateway (`192.168.255.241`) seen with `VANTAGE_BIND_ADDRESS=127.0.0.1` or for IPv6 clients: that would trust every visitor's header. (`VANTAGE_TRUSTED_PROXIES` is something else: it trusts only Vantage's own web container. Leave it alone.)
+3. Send `X-Forwarded-For` (all the examples below do), and add the proxy's address under **Settings → Network → Your reverse proxy**. Vantage then counts failed logins per visitor and logs each visitor's own address. Without it, every visitor behind the proxy counts as the proxy, so one visitor's failed logins lock out the others. List the proxy's exact address: a client inside a listed range that reaches port 8443 directly could name its own address. The proxy must append the address it received the request from to `X-Forwarded-For` (all the examples below do; HAProxy needs `option forwardfor`); one that only passes the client's header on lets the client name any address. Don't list an address every visitor shows up as without a proxy, such as the Docker network's gateway (`192.168.255.241`) seen with `VANTAGE_BIND_ADDRESS=127.0.0.1` or for IPv6 clients: that would trust every visitor's header. **Check** says when the address it saw is that gateway, and never suggests listing it. (`VANTAGE_TRUSTED_PROXIES` is something else: it trusts only Vantage's own web container. Leave it alone.)
 
 **Settings → Network → Check** shows what Vantage received from your browser (the `Host`, the proxy's address, the address it sees you as) and whether the live connection gets through, each problem with a fix. The same page has ready-to-paste config for the proxies below, with your names filled in.
 
@@ -36,7 +36,13 @@ List every name **and** `host:port` the browser uses to open Vantage, including 
 VANTAGE_PUBLIC_HOSTS=vantage.example.com,10.0.0.5:8443
 ```
 
-When `VANTAGE_PUBLIC_HOSTS` is set it wins, and the page shows its list read-only. It's also the way back in if a name changed after you saved the list: set the variable to the name you use, restart, then fix the list on the page.
+When `VANTAGE_PUBLIC_HOSTS` is set it wins: the page shows its list as the one in effect, and the list on the page is saved but not used until you remove the variable. The page still refuses a saved list that leaves out the name you're using, so removing the variable can't lock you out.
+
+Locked out ("unknown host") after a name changed, or after a restore:
+
+1. Set `VANTAGE_PUBLIC_HOSTS` in `.env` to the name you open Vantage by now, then `docker compose up -d`.
+2. Open Vantage by that name. In **Settings → Network → Public host names**, add it (and any other names you use), and press **Save**.
+3. Remove `VANTAGE_PUBLIC_HOSTS` from `.env` (or leave it empty), then `docker compose up -d` again. The saved list is in effect now.
 
 Each address the browser uses, port included, must be listed. In the API's `Host` check an entry without a port allows any port; for the live connection's `Origin` it means the default port of the page's scheme (443 for https, 80 for http), so another web app on the same host at another port is refused. The backend answers 400 to API requests whose `Host` isn't listed. If the proxy rewrites `Host` (to the upstream's address), list that address too: a WebSocket whose `Origin` is a listed name is accepted even then. With no list, any `Host` is accepted, and the `Origin` must equal the `Host`.
 
@@ -66,6 +72,7 @@ Traefik must share a Docker network with the `frontend` service (put both on one
 ```
 vantage.example.com {
     reverse_proxy https://10.0.0.5:8443 {
+        header_up Host {hostport}
         transport http {
             tls_insecure_skip_verify
         }
@@ -73,7 +80,7 @@ vantage.example.com {
 }
 ```
 
-Caddy passes `Host` and upgrades WebSockets by default. Better than skipping verification: `tls_trusted_ca_certs /path/to/tls.crt` (Vantage's certificate) in the transport block. With `VANTAGE_HTTPS=false`, use `reverse_proxy 10.0.0.5:8443` and no transport block.
+Caddy upgrades WebSockets by default. For an HTTPS upstream it sends the upstream's address as `Host` (Caddy 2.11 and later), so `header_up Host {hostport}` keeps the name the browser used; keep it with `VANTAGE_HTTPS=false` too, it does no harm. Better than skipping verification: `tls_trusted_ca_certs /path/to/tls.crt` (Vantage's certificate) in the transport block. With `VANTAGE_HTTPS=false`, use `reverse_proxy 10.0.0.5:8443` and no transport block.
 
 ### Plain nginx
 
@@ -288,7 +295,7 @@ This runs while Vantage is up. The master key (`secrets/master.key`, or the `mas
 
 Restoring (`app.cli restore`) and master-key rotation (`app.cli rotate-master-key`, which re-encrypts every stored secret with a new key) are offline. Stop the backend first (`docker compose stop backend`) and run them with `docker compose run --rm -T backend python -m app.cli ...`. They refuse while the backend runs, and the backend doesn't start while one of them runs. On the standalone install, after a rotation put the new key in place the way a key is [put back](#back-up-the-master-key) (copy it into the `init` container), instead of replacing `secrets/master.key`. Details: [SECURITY.md](SECURITY.md#backup-restore-and-master-key-rotation).
 
-A restore brings back the backup's **Settings → Network** lists. If you now open Vantage under a name that list doesn't include, the API answers 400 "unknown host": set `VANTAGE_PUBLIC_HOSTS` to the new name, restart, and fix the list on the page.
+A restore brings back the backup's **Settings → Network** lists. If you now open Vantage under a name that list doesn't include, the API answers 400 "unknown host": follow [the steps under Public host names](#public-host-names).
 
 ## Monitoring Vantage itself
 

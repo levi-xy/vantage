@@ -21,6 +21,7 @@ const CHECK: NetworkCheck = {
   forwarded_proto: "https",
   proxy_address: "10.0.0.2",
   via_upstream_proxy: false,
+  proxy_is_gateway: false,
   forwarded_for_count: 2,
   client_address: "10.0.0.2",
   websocket: null,
@@ -85,10 +86,11 @@ describe("settings: network", () => {
     );
   });
 
-  it("locks the host list when the compose file sets it", async () => {
+  it("keeps the saved list editable while the compose file's list is in effect", async () => {
     renderApp("/settings/network", networkBackend(["vantage.example.com"]));
     expect(await screen.findByTestId("env-hosts")).toHaveTextContent("vantage.example.com");
-    expect(screen.getByLabelText("Public host names")).toBeDisabled();
+    expect(screen.getByLabelText("Public host names")).toBeEnabled();
+    expect(screen.getByRole("note")).toHaveTextContent("takes over once you remove the variable");
   });
 
   it("checks the connection, live socket included", async () => {
@@ -101,9 +103,7 @@ describe("settings: network", () => {
     });
     act(() => probe.open());
     const results = await screen.findByRole("list", { name: "Check results" });
-    expect(results).toHaveTextContent(
-      "A proxy at 10.0.0.2 forwarded this request but isn't listed",
-    );
+    expect(results).toHaveTextContent("arrived from 10.0.0.2 with an X-Forwarded-For header");
     expect(results).toHaveTextContent("Live updates work");
     expect(probe.closed).toBe(true);
   });
@@ -121,6 +121,20 @@ describe("settings: network", () => {
 
 describe("network check findings", () => {
   const startedAt = Date.parse("2026-12-28T12:00:00Z");
+
+  it("never suggests listing the Docker gateway", () => {
+    const gateway = { ...CHECK, proxy_address: "192.168.255.241", proxy_is_gateway: true };
+    const [unlisted] = findings({ check: gateway, websocketOk: true, startedAt });
+    expect(unlisted?.ok).toBe(false);
+    expect(unlisted?.text).toContain("Docker network's gateway");
+    expect(unlisted?.text).toContain("Don't list it");
+    const [listed] = findings({
+      check: { ...gateway, via_upstream_proxy: true },
+      websocketOk: true,
+      startedAt,
+    });
+    expect(listed?.text).toContain("Remove it");
+  });
 
   it("says when the request came straight to Vantage", () => {
     const [proxy, host] = findings({
@@ -170,9 +184,9 @@ describe("network check findings", () => {
 
 describe("proxy snippets", () => {
   it("fills in the names, with placeholders when empty", () => {
-    expect(proxySnippet("caddy", "vantage.example.com", "10.0.0.5").text).toContain(
-      "reverse_proxy https://10.0.0.5:8443",
-    );
+    const caddy = proxySnippet("caddy", "vantage.example.com", "10.0.0.5").text;
+    expect(caddy).toContain("reverse_proxy https://10.0.0.5:8443");
+    expect(caddy).toContain("header_up Host {hostport}");
     const nginx = proxySnippet("nginx", "", "").text;
     expect(nginx).toContain("server_name vantage.example.com;");
     expect(nginx).toContain("proxy_set_header Upgrade $http_upgrade;");

@@ -114,6 +114,8 @@ export interface NetworkCheck {
   /** The address the request reached Vantage's web server from: the proxy, if any. */
   proxy_address: string | null;
   via_upstream_proxy: boolean;
+  /** The proxy address is the Docker network's gateway, which many clients share. */
+  proxy_is_gateway: boolean;
   forwarded_for_count: number;
   client_address: string;
   websocket: {

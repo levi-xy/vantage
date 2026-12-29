@@ -54,13 +54,14 @@ export function proxySnippet(kind: ProxyKind, name: string, upstream: string): S
         text: [
           `${host} {`,
           `    reverse_proxy https://${server}:${UPSTREAM_PORT} {`,
+          "        header_up Host {hostport}",
           "        transport http {",
           "            tls_insecure_skip_verify",
           "        }",
           "    }",
           "}",
         ].join("\n"),
-        note: "Caddy keeps Host and upgrades WebSockets by default. Better than skipping verification: tls_trusted_ca_certs with Vantage's certificate.",
+        note: "Caddy upgrades WebSockets by default. For an HTTPS upstream it sends the upstream's address as Host, so header_up Host {hostport} keeps the name the browser used. Better than skipping verification: tls_trusted_ca_certs with Vantage's certificate.",
       };
     case "nginx":
       return {

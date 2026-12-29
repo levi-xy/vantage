@@ -15,17 +15,33 @@ export interface Finding {
 
 export function findings({ check, websocketOk, startedAt }: CheckResult): Finding[] {
   const out: Finding[] = [];
-  // nginx in front of the backend adds one X-Forwarded-For entry; more came from a proxy.
-  const proxied = check.forwarded_for_count >= 2;
-  if (check.via_upstream_proxy) {
-    out.push({
-      ok: true,
-      text: `Your proxy (${check.proxy_address ?? "?"}) is listed. Vantage sees you as ${check.client_address}.`,
-    });
-  } else if (proxied) {
+  const from = check.proxy_address ?? "an unknown address";
+  // nginx in front of the backend adds one X-Forwarded-For entry. More means something
+  // (a proxy, or the client itself) sent the header: a hint, never proof of a proxy.
+  const forwarded = check.forwarded_for_count >= 2;
+  const gateway =
+    `${from} is the Docker network's gateway: everything that reaches Vantage through ` +
+    "Docker's port forwarding (a browser on the server, an SSH tunnel, IPv6 visitors) " +
+    "shows up as it";
+  if (check.via_upstream_proxy && check.proxy_is_gateway) {
     out.push({
       ok: false,
-      text: `A proxy at ${check.proxy_address ?? "?"} forwarded this request but isn't listed, so every visitor through it counts as one. Add ${check.proxy_address ?? "its address"} under Your reverse proxy.`,
+      text: `${gateway}, and it is listed under Your reverse proxy, so those visitors can choose their own address with X-Forwarded-For. Remove it, unless your proxy is the only thing that reaches Vantage this way.`,
+    });
+  } else if (check.via_upstream_proxy) {
+    out.push({
+      ok: true,
+      text: `Your proxy (${from}) is listed. Vantage sees you as ${check.client_address}.`,
+    });
+  } else if (check.proxy_is_gateway) {
+    out.push({
+      ok: false,
+      text: `${gateway}, so Vantage can't tell those visitors apart. Don't list it: they could then choose their own address. To tell visitors apart, put your proxy on Vantage's Docker network, or have it connect to the server's LAN address, then run Check again.`,
+    });
+  } else if (forwarded) {
+    out.push({
+      ok: false,
+      text: `This request arrived from ${from} with an X-Forwarded-For header. If ${from} is your reverse proxy's own address, add it under Your reverse proxy, so each visitor counts on their own. Check the address first: a browser can send the header itself.`,
     });
   } else {
     out.push({

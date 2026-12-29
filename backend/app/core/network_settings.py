@@ -14,8 +14,12 @@ values in memory: loaded at startup, replaced on PUT, effective at once.
 """
 
 import logging
+import socket
+import struct
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from ipaddress import IPv4Address
+from pathlib import Path
 from typing import Literal
 
 from sqlalchemy.orm import Session
@@ -31,6 +35,36 @@ MAX_ENTRIES = 16
 # Wider ranges would let ordinary clients inside them choose their own address.
 MIN_PREFIX = {4: 16, 6: 48}
 _MAX_ENTRY_LENGTH = 255
+
+
+ROUTE_TABLE = Path("/proc/net/route")
+
+
+def default_gateways(route_table: Path = ROUTE_TABLE) -> frozenset[IPv4Address]:
+    """The IPv4 default gateways of the backend's network namespace.
+
+    In the compose stack that is the Docker network's gateway: connections Docker's
+    userland proxy forwards to a published port (a browser on the host with
+    ``VANTAGE_BIND_ADDRESS=127.0.0.1``, an SSH tunnel, IPv6 clients of an IPv4-only
+    network) reach nginx from it, so it is an address many clients share. Empty when the
+    table can't be read (not Linux)."""
+    try:
+        lines = route_table.read_text().splitlines()[1:]
+    except OSError:
+        return frozenset()
+    gateways: set[IPv4Address] = set()
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 3 or fields[1] != "00000000":
+            continue
+        try:
+            raw = struct.pack("<I", int(fields[2], 16))
+        except (ValueError, struct.error):
+            continue
+        gateway = IPv4Address(socket.inet_ntoa(raw))
+        if not gateway.is_unspecified:
+            gateways.add(gateway)
+    return frozenset(gateways)
 
 
 class NetworkSettingsError(ValueError):

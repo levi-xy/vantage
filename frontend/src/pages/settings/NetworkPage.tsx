@@ -82,7 +82,7 @@ function NetworkForm({ data }: { data: NetworkSettings }) {
           visitor&apos;s failed logins don&apos;t lock out the others. List the proxy&apos;s exact
           address; ranges wider than /16 are refused. The proxy must add its own entry to
           X-Forwarded-For (the configs below do). Never list an address every visitor shows up as,
-          such as the Docker gateway.
+          such as the Docker gateway: Check tells you when that&apos;s the case.
         </p>
       </div>
       <div>
@@ -95,15 +95,15 @@ function NetworkForm({ data }: { data: NetworkSettings }) {
           rows={3}
           spellCheck={false}
           value={hosts}
-          disabled={fromEnvironment}
           placeholder="vantage.example.com"
           onChange={(e) => setHosts(e.target.value)}
         />
         {fromEnvironment ? (
           <p role="note" className={`${alertInfo} mt-2`}>
-            Set in the compose file (<code>VANTAGE_PUBLIC_HOSTS</code>):{" "}
-            <span data-testid="env-hosts">{data.environment_public_hosts.join(", ")}</span>. Remove
-            it there to edit the list here.
+            In effect now: the compose file&apos;s list (<code>VANTAGE_PUBLIC_HOSTS</code>),{" "}
+            <span data-testid="env-hosts">{data.environment_public_hosts.join(", ")}</span>. The
+            list here takes over once you remove the variable and restart, so it must include the
+            name you&apos;re using now. Save it first, then remove the variable.
           </p>
         ) : (
           <p className={fieldHint}>

@@ -2,7 +2,8 @@
 2026-12-28)."""
 
 from collections.abc import Iterator
-from ipaddress import ip_network
+from ipaddress import IPv4Address, ip_network
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,6 +17,7 @@ from app.core.db import make_session_factory
 from app.core.network_settings import (
     SETTING_KEY,
     NetworkSettingsError,
+    default_gateways,
     parse_public_hosts,
     parse_upstream_proxies,
 )
@@ -213,12 +215,15 @@ def test_a_damaged_row_counts_as_empty(engine: Engine, db_url: str) -> None:
 def test_the_environment_wins(engine: Engine, db_url: str) -> None:
     with _admin(db_url, public_hosts=("testserver",)) as c:
         c.headers[CSRF_HEADER] = do_setup(c)["csrf_token"]
-        # Saving a list without this name is fine: the variable's list is in effect.
-        assert _save(c, [], ["vantage.example.internal"]) == 200
+        # The saved list stays editable (the recovery path), but must let this admin in
+        # once the variable is removed.
+        assert _save(c, [], ["vantage.example.internal"]) == 422
+        assert _save(c, [], ["vantage.example.internal", "testserver"]) == 200
         body = c.get(API).json()
         assert body["public_hosts_source"] == "environment"
         assert body["environment_public_hosts"] == ["testserver"]
-        assert body["public_hosts"] == ["vantage.example.internal"]
+        assert body["public_hosts"] == ["vantage.example.internal", "testserver"]
+        # Only the variable's list is in effect.
         assert c.get("/api/v1/me").status_code == 200
         r = c.get("/api/v1/setup/status", headers={"host": "vantage.example.internal"})
         assert r.status_code == 400
@@ -252,6 +257,7 @@ def test_check_reports_what_arrived(admin: TestClient) -> None:
         "forwarded_proto": "https",
         "proxy_address": PROXY,
         "via_upstream_proxy": True,
+        "proxy_is_gateway": False,
         "forwarded_for_count": 2,
         "client_address": CLIENT_A,
         "websocket": None,
@@ -265,3 +271,22 @@ def test_check_reports_what_arrived(admin: TestClient) -> None:
     ws = admin.get(f"{API}/check").json()["websocket"]
     assert ws["last_refusal_reason"] == "Origin doesn't match Host and isn't a listed public host"
     assert (ws["origin_host"], ws["host"]) == ("elsewhere.example", "testserver")
+
+
+def test_default_gateways_reads_the_route_table(tmp_path: Path) -> None:
+    table = tmp_path / "route"
+    table.write_text(
+        "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n"
+        "eth0\t00000000\tF1FFA8C0\t0003\t0\t0\t0\t00000000\n"  # default via 192.168.255.241
+        "eth0\tF0FFA8C0\t00000000\t0001\t0\t0\t0\tF0FFFFFF\n"  # the subnet, no gateway
+    )
+    assert default_gateways(table) == {IPv4Address("192.168.255.241")}
+    assert default_gateways(tmp_path / "missing") == frozenset()
+
+
+def test_check_flags_the_docker_gateway(admin: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "app.api.network_settings.default_gateways", lambda: frozenset({IPv4Address(PROXY)})
+    )
+    body = admin.get(f"{API}/check", headers={"X-Real-IP": PROXY}).json()
+    assert body["proxy_is_gateway"] is True

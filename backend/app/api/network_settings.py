@@ -25,6 +25,7 @@ from app.core.network_settings import (
     SETTING_KEY,
     NetworkSettingsError,
     NetworkState,
+    default_gateways,
     parse,
 )
 from app.models import Setting
@@ -66,6 +67,8 @@ class NetworkCheck(BaseModel):
     # The address the request reached Vantage's web server from (the proxy, if any).
     proxy_address: str | None
     via_upstream_proxy: bool
+    # The proxy address is the Docker network's gateway, an address many clients share.
+    proxy_is_gateway: bool
     forwarded_for_count: int
     client_address: str
     websocket: WebSocketRefusalOut | None
@@ -99,11 +102,9 @@ def put_network(body: NetworkIn, request: Request, auth: AdminDep, db: DbDep) ->
     except NetworkSettingsError as exc:
         raise HTTPException(422, str(exc)) from None
     host = request.headers.get("host", "")
-    if (
-        values.public_hosts
-        and state.public_hosts_source == "settings"
-        and not host_allowed(host, values.public_hosts)
-    ):
+    # Checked even while VANTAGE_PUBLIC_HOSTS wins: the saved list takes over once the
+    # variable is removed, so it must already let this admin in.
+    if values.public_hosts and not host_allowed(host, values.public_hosts):
         raise HTTPException(
             422,
             f"the list must include the name you're using now ({host[:64]}), "
@@ -156,6 +157,7 @@ def check_network(
         forwarded_proto=proto[:16] if proto else None,
         proxy_address=str(proxy) if proxy is not None else None,
         via_upstream_proxy=proxy is not None and is_listed(proxy, state.upstream_proxies),
+        proxy_is_gateway=proxy is not None and proxy in default_gateways(),
         forwarded_for_count=sum(len(v.split(",")) for v in forwarded_for),
         client_address=client,
         websocket=(
