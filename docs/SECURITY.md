@@ -40,8 +40,16 @@ devices on private networks.
   connect to internal addresses (within the network guard's policy).
 - **The Prometheus token**: lets its holder read `/sd/targets` and `/metrics`. In the
   lite install it is also held by your own Prometheus ([below](#lite-install-your-own-prometheus)).
-- **Inventory and metrics**: device names, addresses, ports, traffic. Readable by every
-  logged-in user, not meant for anyone else.
+- **Inventory and metrics** include device names, addresses, ports and traffic.
+  Logged-in users can read these data. [External API](EXTERNAL-API.md) clients
+  can read a subset with an installation-wide scoped bearer token. Treat device,
+  site and rule names as visible to clients with the corresponding scope.
+- **External API tokens** grant read access until expiry or revocation. The
+  admin browser generates each token with Web Crypto. Only its SHA-256 digest
+  is stored for verification. Use HTTPS, exclude Authorization headers and
+  request bodies from proxy logs, and revoke exposed tokens immediately.
+  The Vantage CLI excludes tokens from backups and clears them on restore.
+  Native database backups need separate precautions (see below).
 - **Availability** of the dashboard and of alerting.
 
 **Attackers** considered:
@@ -89,8 +97,9 @@ physical access.
 - **Authentication:** Argon2id password hashes; sessions are random tokens in an
   httpOnly, `SameSite=Strict`, `Secure` (by default) cookie, stored only as a SHA-256
   hash, with an absolute and an idle timeout; per-user and per-client login limits.
-- **Authorisation:** two roles (`admin`, `viewer`) checked on every route; the last admin
-  can't be removed.
+- **Authorisation** uses `admin` and `viewer` roles for session routes. The last
+  admin cannot be removed. Only admins manage external tokens. Each external
+  GET requires its own bearer scope, even if a session cookie is present.
 - **Request forgery:** a CSRF token on every state-changing request, cross-site writes
   refused by `Sec-Fetch-Site`, the WebSocket's `Origin` must match `Host`, and the
   optional `VANTAGE_PUBLIC_HOSTS` allowlist refuses API requests for unknown host names
@@ -398,9 +407,10 @@ backend image with the command given, so the backend itself stays stopped.
   whose secrets are on more than one key is refused (nothing changes); one made
   consistently with another key is restored, and the backend stays in key_mismatch mode
   until it runs with that key. Restore is audited (`target_type`
-  `database`, `actor_type` `cli`). **Login sessions are never restored** (a session
+  `database`, `actor_type` `cli`). **CLI restore skips login sessions** (a session
   revoked after the backup, or a stolen cookie, would come back): everyone logs in again
-  after a restore. The audit entry records how many were skipped.
+  after a restore. The audit entry records how many were skipped. External API
+  tokens are excluded from CLI backups and cleared by CLI restore. Reissue them for clients.
 - **Rotation is all or nothing.** `rotate-master-key` needs the current key (the one the
   backend runs with) and the new one. In one transaction, with the database locked
   against writes, it decrypts every `instances.secrets` and `channels.secrets` blob with
@@ -420,8 +430,15 @@ backend image with the command given, so the backend itself stays stopped.
   quote the backup's content.
 - **Postgres.** The commands work on Postgres too (backup in a repeatable-read snapshot,
   restore and rotation under table locks, id sequences reset after a restore). For
-  routine Postgres backups, `pg_dump` works as well; it carries the same encrypted
-  blobs, and the master key still has to be backed up separately.
+  native backups, keep the master key separately.
+- **Native database restores can revive revoked access.** A full `pg_dump`,
+  SQLite copy or volume snapshot includes token hashes and login sessions.
+  Restoring an older copy can make a revoked, unexpired token or session valid
+  again. With PostgreSQL, use `pg_dump --exclude-table-data=api_tokens --exclude-table-data=sessions`
+  and restore into an empty database. For a full native restore, keep the
+  backend stopped and clear the rows in `api_tokens` (revision 0016 onward)
+  and `sessions` in the restored database before restarting. Keep the table
+  definitions. Issue fresh tokens and have users sign in again.
 
 ### Maintenance lock
 

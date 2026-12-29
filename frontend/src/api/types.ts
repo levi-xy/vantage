@@ -88,6 +88,25 @@ export interface PrometheusProbe {
   reason: PrometheusUnreachableReason | null;
 }
 
+export type ApiScope = "status" | "devices" | "metrics" | "alerts" | "sites";
+
+export interface ApiToken {
+  id: string;
+  name: string;
+  scopes: ApiScope[];
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+}
+
+/** The browser generates the token. Only its metadata comes back. */
+export interface ApiTokenCreate {
+  name: string;
+  scopes: ApiScope[];
+  expires_at: string | null;
+  token: string;
+}
+
 /** `GET /users`, and the response of creating or updating one. Never carries a password or hash. */
 export interface UserInfo {
   id: number;

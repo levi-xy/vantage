@@ -16,6 +16,7 @@ from tests.test_auth import do_setup, make_client
 
 EXPECTED_TABLES = {
     "users",
+    "api_tokens",
     "instances",
     "network_maps",
     "dashboards",

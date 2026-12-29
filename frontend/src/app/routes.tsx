@@ -2,6 +2,7 @@ import { Navigate } from "react-router";
 import type { RouteObject } from "react-router";
 import { AccountPage } from "../pages/AccountPage";
 import { AlertsPage } from "../pages/AlertsPage";
+import { ApiAccessPage } from "../pages/ApiAccessPage";
 import { AuditPage } from "../pages/AuditPage";
 import { DashboardPage } from "../pages/DashboardPage";
 import { DevicesPage } from "../pages/DevicesPage";
@@ -90,6 +91,7 @@ export const routes: RouteObject[] = [
           { path: "time", element: admin(<TimePage />) },
           { path: "prometheus", element: admin(<PrometheusPage />) },
           { path: "users", element: admin(<UsersPage />) },
+          { path: "api-access", element: admin(<ApiAccessPage />) },
           { path: "audit", element: admin(<AuditPage />) },
           { path: "channels", element: admin(<ChannelsPage />) },
           { path: "about", element: <AboutPage /> },

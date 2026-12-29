@@ -296,6 +296,7 @@ Keep the dashboard off the internet: a monitoring VLAN with access from your adm
 
 - [User guide](docs/USER-GUIDE.md): how to add devices, arrange dashboards, draw maps, set up alerts
 - [Running Vantage](docs/OPERATIONS.md): network access, certificates, upgrades, backups, alert timing
+- [Read-only API](docs/EXTERNAL-API.md) for scripts and Home Assistant
 - [Security](docs/SECURITY.md): threat model, controls, recovery procedures
 - [Architecture](docs/ARCHITECTURE.md): components and data flow
 - [Integrations](docs/INTEGRATIONS.md): the plugin interface, and [per-integration setup guides](docs/integrations)

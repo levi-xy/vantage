@@ -21,6 +21,7 @@ from app.alerts.evaluator import AlertEvaluator
 from app.alerts.key_monitor import KeyMonitor
 from app.alerts.selfcheck import SelfMonitor, Watchdog
 from app.api import api_router
+from app.api.api_tokens import TOKEN_LIMITS
 from app.api.auth import LOGIN_LIMITS, LOGIN_WINDOW_SECONDS
 from app.api.deps import SAFE_METHODS
 from app.collectors.endpoint import router as metrics_router
@@ -152,6 +153,7 @@ def create_app(
     app.state.engine = engine
     app.state.session_factory = make_session_factory(engine)
     app.state.passwords = passwords or Passwords()
+    app.state.api_token_limiter = LoginRateLimiter(TOKEN_LIMITS, window_seconds=60)
     app.state.login_limiter = LoginRateLimiter(LOGIN_LIMITS, window_seconds=LOGIN_WINDOW_SECONDS)
     # Failed logins for existing users: in the database, so they survive a restart (M1.8).
     app.state.login_failures = UserLoginFailures(
