@@ -216,8 +216,20 @@ The client address comes from one helper,
   client puts in a header can make the backend trust it.
 - **One header, overwritten by the proxy.** Only `X-Real-IP` is read. The bundled nginx
   sets it with `proxy_set_header X-Real-IP $remote_addr;`, which replaces any value the
-  client sent. `X-Forwarded-For` is never used: nginx appends to it, so its first
-  entries are whatever the client wrote.
+  client sent.
+- **`X-Forwarded-For` only behind a listed upstream proxy.** An admin can list their own
+  reverse proxy in front of Vantage in Settings → Network. Only when the address found
+  above is one of them is the single `X-Forwarded-For` header read, from the right:
+  entries that are listed proxies are skipped, and the first other one is the client.
+  Entries further left were written by the client and are never reached. A missing or
+  repeated header, an entry that isn't an address, or nothing but listed proxies keeps
+  the proxy's address. Ranges wider than /16 (IPv4) or /48 (IPv6) can't be saved: a
+  client inside a listed range that reaches nginx directly could name its own address,
+  so list the proxy's exact address. The proxy must append its own peer to the header;
+  one that passes the client's header on unchanged lets the client pick its address.
+  Never list an address that every client appears as, such as the Docker network's
+  gateway when Docker's userland proxy forwards the port. With nothing listed, the header
+  is never read.
 - **Bad values fall back.** A missing header, a header sent more than once, or a value
   that is not an IP address means the peer address is used.
 - **One spelling per client.** IPv4-mapped IPv6 (`::ffff:192.0.2.1`) is treated as
@@ -256,10 +268,9 @@ once to installs created before the gateway was pinned. If that already happened
 
 Limits:
 
-- If you put another reverse proxy in front of the bundled nginx, nginx's
-  `$remote_addr` is that proxy, so all clients share one per-client budget again (the
-  per-username limit still applies). Vantage does not read a client address through a
-  chain of proxies.
+- If you put another reverse proxy in front of the bundled nginx and don't list it in
+  Settings → Network, nginx's `$remote_addr` is that proxy, so all clients share one
+  per-client budget (the per-username limit still applies).
 - With `VANTAGE_BIND_ADDRESS=127.0.0.1`, everything reaching the dashboard
   through the host's loopback (a browser on the host, an SSH tunnel, or an HTTPS reverse
   proxy running on the host) arrives through Docker's userland proxy and appears to
@@ -789,7 +800,9 @@ before the first admin exists a rebinding page could drive the setup page in a
 browser. Creating the admin still needs the one-time setup code printed on the server
 (see [First-run setup](#first-run-setup)), so a page that doesn't know it can't.
 
-Set `VANTAGE_PUBLIC_HOSTS` to the names the dashboard is reached by (comma-separated,
+List the names the dashboard is reached by in Settings → Network (applies at once; a
+list without the name of the saving request is refused, so an admin can't lock
+themselves out), or set `VANTAGE_PUBLIC_HOSTS`, which then wins (comma-separated,
 `host` or `host:port`, IPv6 in brackets; a name without a port allows any port). The
 backend then answers 400 to any `/api/*` request, and refuses the WebSocket handshake,
 when the `Host` header isn't listed. Unset, any `Host` is accepted, so existing installs
@@ -889,9 +902,12 @@ Known and deliberately accepted; listed so nobody rediscovers them as bugs.
   proxy in front of Vantage must keep it: nginx `proxy_set_header Host $http_host`,
   Apache `ProxyPreserveHost On`, Traefik `passHostHeader: true` (its default).
   Otherwise live updates are refused, unless the `Origin`'s host is listed in
-  `VANTAGE_PUBLIC_HOSTS` (an admin-set allowlist, so a foreign page can't use it; the
-  session cookie is still required). A missing `Origin` is always refused. Each refusal
-  logs one WARNING per reason per minute with the Origin and Host values. See
+  Settings → Network or `VANTAGE_PUBLIC_HOSTS` (an admin-set allowlist, so a foreign page
+  can't use it; the session cookie is still required). A missing `Origin` is always
+  refused, and so is one that can't be parsed or carries `user:password@` (browsers never
+  send either). Each refusal logs one WARNING per reason per minute with the Origin's
+  host and port and the Host value, never userinfo; Settings → Network's check shows
+  the last one the same way. See
   [OPERATIONS.md](OPERATIONS.md#reverse-proxy).
 - **One backend worker only.** Rate limits, the query and WebSocket caps, instance
   status and the alert evaluator live in one process's memory. Several workers or

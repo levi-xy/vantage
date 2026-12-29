@@ -15,6 +15,7 @@ import { ChannelsPage } from "../pages/ChannelsPage";
 import { SettingsShell } from "../pages/settings/SettingsShell";
 import { PrometheusPage } from "../pages/PrometheusPage";
 import { TimePage } from "../pages/TimePage";
+import { NetworkPage } from "../pages/settings/NetworkPage";
 import { SetupPage } from "../pages/SetupPage";
 import { UsersPage } from "../pages/UsersPage";
 import type { ReactNode } from "react";
@@ -90,6 +91,7 @@ export const routes: RouteObject[] = [
           { index: true, element: <SettingsIndex /> },
           { path: "time", element: admin(<TimePage />) },
           { path: "prometheus", element: admin(<PrometheusPage />) },
+          { path: "network", element: admin(<NetworkPage />) },
           { path: "users", element: admin(<UsersPage />) },
           { path: "api-access", element: admin(<ApiAccessPage />) },
           { path: "audit", element: admin(<AuditPage />) },

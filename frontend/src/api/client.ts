@@ -11,6 +11,9 @@ import type {
   AlertTemplate,
   AuditEntry,
   AuditQuery,
+  NetworkCheck,
+  NetworkSettings,
+  NetworkSettingsUpdate,
   PrometheusAuthUpdate,
   PrometheusProbe,
   PrometheusSettings,
@@ -248,6 +251,21 @@ export class ApiClient {
   /** Admin only. 422 for a missing user name or secret; 503 `key_mismatch` for a secret write. */
   setPrometheusAuth(body: PrometheusAuthUpdate): Promise<PrometheusSettings> {
     return this.request("PUT", "/settings/prometheus", body);
+  }
+
+  /** Admin only: reverse proxies and public host names. */
+  networkSettings(): Promise<NetworkSettings> {
+    return this.request("GET", "/settings/network");
+  }
+
+  /** Admin only. 422 (with a message) for a bad entry or a host list that would lock you out. */
+  setNetworkSettings(body: NetworkSettingsUpdate): Promise<NetworkSettings> {
+    return this.request("PUT", "/settings/network", body);
+  }
+
+  /** Admin only: how this request arrived (Host, proxy, client address, last WebSocket refusal). */
+  checkNetwork(): Promise<NetworkCheck> {
+    return this.request("GET", "/settings/network/check");
   }
 
   /** Admin only: a `vector(1)` probe with the saved settings. */

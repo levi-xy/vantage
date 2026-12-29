@@ -14,6 +14,7 @@ from app.api import (
     instances,
     integrations,
     maps,
+    network_settings,
     prometheus_settings,
     query,
     settings,
@@ -33,6 +34,7 @@ api_router.include_router(external.router)
 api_router.include_router(integrations.router)
 api_router.include_router(instances.router)
 api_router.include_router(maps.router)
+api_router.include_router(network_settings.router)
 api_router.include_router(prometheus_settings.router)
 api_router.include_router(query.router)
 api_router.include_router(settings.router)

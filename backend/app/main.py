@@ -38,6 +38,7 @@ from app.core.key_check import KeyMismatchError
 from app.core.login_failures import UserLoginFailures
 from app.core.maintenance import HEARTBEAT_SECONDS
 from app.core.net_guard import NetGuard, NetPolicy
+from app.core.network_settings import NetworkState
 from app.core.prometheus_auth import PrometheusToken, load_prometheus_token
 from app.heartbeat import Heartbeat
 from app.integrations.instance_config import NetGuardFactory, default_net_guard_factory
@@ -103,6 +104,8 @@ def create_app(
             log.warning("timezone load failed (%s)", type(exc).__name__)
         with app.state.session_factory() as db:
             app.state.prometheus_auth.load(db, secret_box)
+        with app.state.session_factory() as db:
+            app.state.network.load(db)
         try:
             await heartbeat.beat()
         except Exception as exc:  # retried on every beat
@@ -169,6 +172,7 @@ def create_app(
     # Optional auth to Prometheus (Settings -> Prometheus): one holder for both clients,
     # loaded at startup, replaced on every save.
     app.state.prometheus_auth = PrometheusAuth()
+    app.state.network = NetworkState(settings.public_hosts)
     app.state.prometheus = prometheus_client or PrometheusClient.guarded(
         settings.prometheus_url, NetGuard(NetPolicy()), auth=app.state.prometheus_auth
     )
@@ -280,9 +284,8 @@ def create_app(
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(KeyMismatchError, _key_mismatch)
     app.middleware("http")(_api_guard)
-    if settings.public_hosts:
-        # Added last, so it runs first, for HTTP and WebSocket requests alike.
-        app.add_middleware(PublicHostGuard, allowed=settings.public_hosts)
+    # Added last, so it runs first, for HTTP and WebSocket requests alike.
+    app.add_middleware(PublicHostGuard, network=app.state.network)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> JSONResponse:
@@ -466,19 +469,25 @@ async def _api_guard(
 
 class PublicHostGuard:
     """Refuse ``/api/*`` (including the ``/api/v1/ws`` socket) for a Host not listed in
-    ``VANTAGE_PUBLIC_HOSTS``: 400 for HTTP, a refused handshake for WebSocket.
+    ``VANTAGE_PUBLIC_HOSTS`` or, when that is unset, Settings → Network: 400 for HTTP, a
+    refused handshake for WebSocket. An empty list lets every Host through.
 
     A DNS-rebinding page reaches the backend under its own host name; this stops it from
     using the API. ``/healthz``, ``/sd/targets`` and ``/metrics`` stay reachable by their
     compose-network names.
     """
 
-    def __init__(self, app: ASGIApp, allowed: tuple[str, ...]) -> None:
+    def __init__(self, app: ASGIApp, network: NetworkState) -> None:
         self.app = app
-        self.allowed = allowed
+        self.network = network
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] not in ("http", "websocket") or not str(scope["path"]).startswith("/api/"):
+        allowed = self.network.public_hosts
+        if (
+            not allowed
+            or scope["type"] not in ("http", "websocket")
+            or not str(scope["path"]).startswith("/api/")
+        ):
             await self.app(scope, receive, send)
             return
         host = ""
@@ -486,7 +495,7 @@ class PublicHostGuard:
             if key == b"host":
                 host = value.decode("latin-1")
                 break
-        if host_allowed(host, self.allowed):
+        if host_allowed(host, allowed):
             await self.app(scope, receive, send)
             return
         if scope["type"] == "websocket":

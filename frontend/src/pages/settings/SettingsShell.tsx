@@ -8,6 +8,7 @@ import { input } from "../../components/styles";
 const SECTIONS = [
   { to: "/settings/time", label: "Time", admin: true },
   { to: "/settings/prometheus", label: "Prometheus", admin: true },
+  { to: "/settings/network", label: "Network", admin: true },
   { to: "/settings/users", label: "Users", admin: true },
   { to: "/settings/api-access", label: "API Access", admin: true },
   { to: "/settings/audit", label: "Audit log", admin: true },

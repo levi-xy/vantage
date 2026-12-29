@@ -2,9 +2,9 @@
 
 Authenticated by the same session cookie as the HTTP API (same expiry and idle rules,
 re-checked while the socket is open). The Origin header must match the Host the browser
-used, or be a host the admin listed in ``VANTAGE_PUBLIC_HOSTS`` (a reverse proxy may
-rewrite Host); this stops cross-site WebSocket hijacking. A refused handshake logs one
-WARNING per reason per minute. The client can only send ``ping``.
+used, or be a host the admin listed in Settings → Network or ``VANTAGE_PUBLIC_HOSTS`` (a
+reverse proxy may rewrite Host); this stops cross-site WebSocket hijacking. A refused
+handshake logs one WARNING per reason per minute. The client can only send ``ping``.
 """
 
 import asyncio
@@ -24,6 +24,7 @@ from app.collectors.hub import EventHub, Subscriber
 from app.core.auth import session_id
 from app.core.config import _split_host
 from app.core.db import utcnow
+from app.core.network_settings import NetworkState
 from app.models import UserSession
 
 log = logging.getLogger(__name__)
@@ -42,6 +43,39 @@ _WARN_EVERY_SECONDS = 60.0
 _last_warned: dict[str, float] = {}
 
 
+_MALFORMED = "<malformed>"
+
+
+def _origin_authority(origin: str) -> str | None:
+    """The Origin's ``host[:port]``, lower case; None when it can't be read safely.
+
+    A browser's Origin never carries ``user:password@``, so one that does is refused like
+    a malformed one, and its userinfo is never logged or shown.
+    """
+    try:
+        parts = urlsplit(origin)
+        _ = parts.port  # raises for a port that isn't a number in range
+    except ValueError:
+        return None
+    if "@" in parts.netloc or not parts.hostname:
+        return None
+    return parts.netloc.lower()
+
+
+def _shown_origin(ws: WebSocket) -> str:
+    """The Origin as logs and the network check may show it: host[:port], never userinfo."""
+    origin = ws.headers.get("origin") or ""
+    if not origin:
+        return ""
+    return (_origin_authority(origin) or _MALFORMED)[:255]
+
+
+def _shown_host(ws: WebSocket) -> str:
+    """The Host header as logs and the network check may show it (anything up to an ``@``
+    dropped, so it can't carry credentials either)."""
+    return (ws.headers.get("host") or "").rpartition("@")[2][:255]
+
+
 def _warn_refused(reason: str, ws: WebSocket) -> None:
     """One WARNING per reason per minute, so a reconnecting browser can't flood the log.
 
@@ -52,16 +86,21 @@ def _warn_refused(reason: str, ws: WebSocket) -> None:
     if last is not None and now - last < _WARN_EVERY_SECONDS:
         return
     _last_warned[reason] = now
-    origin = urlsplit(ws.headers.get("origin") or "").netloc[:255]
-    host = (ws.headers.get("host") or "")[:255]
+    origin, host = _shown_origin(ws), _shown_host(ws)
     log.warning(
         "WebSocket handshake refused: %s (Origin host %r, Host header %r). Behind a reverse "
         "proxy, pass the original Host header and WebSocket upgrades, and list the name in "
-        "VANTAGE_PUBLIC_HOSTS; see docs/OPERATIONS.md, Reverse proxy",
+        "Settings → Network (or VANTAGE_PUBLIC_HOSTS); see docs/OPERATIONS.md, Reverse proxy",
         reason,
         origin,
         host,
     )
+
+
+def _refused(network: NetworkState, reason: str, ws: WebSocket) -> None:
+    """Log it (rate-limited) and keep it for Settings → Network's check."""
+    _warn_refused(reason, ws)
+    network.note_ws_refusal(reason, _shown_origin(ws), _shown_host(ws))
 
 
 def _origin_listed(origin: str, public_hosts: tuple[str, ...]) -> bool:
@@ -97,12 +136,14 @@ def origin_refusal(ws: WebSocket, public_hosts: tuple[str, ...] = ()) -> str | N
         return "no Origin header"
     if not host:
         return "no Host header"
-    netloc = urlsplit(origin).netloc.lower()
+    netloc = _origin_authority(origin)
+    if netloc is None:
+        return "malformed Origin header"
     if netloc == host.lower():
         return None
     if public_hosts and _origin_listed(origin, public_hosts):
         return None
-    return "Origin doesn't match Host and isn't listed in VANTAGE_PUBLIC_HOSTS"
+    return "Origin doesn't match Host and isn't a listed public host"
 
 
 def session_valid(factory: sessionmaker[Session], token: str, idle_minutes: int) -> bool:
@@ -153,19 +194,20 @@ async def live(ws: WebSocket) -> None:
     settings = ws.app.state.settings
     hub: EventHub = ws.app.state.event_hub
     token = ws.cookies.get(cookie_name(settings))
-    reason = origin_refusal(ws, settings.public_hosts)
+    network: NetworkState = ws.app.state.network
+    reason = origin_refusal(ws, network.public_hosts)
     if reason is None and not token:
         reason = "no session cookie"
     if reason is None and token and len(token) > _MAX_TOKEN_LENGTH:
         reason = "oversized session cookie"
     if reason is not None or not token:
-        _warn_refused(reason or "no session cookie", ws)
+        _refused(network, reason or "no session cookie", ws)
         await ws.close(CLOSE_POLICY)  # before accept: the handshake answers 403
         return
     if not await run_in_threadpool(
         session_valid, ws.app.state.session_factory, token, settings.session_idle_minutes
     ):
-        _warn_refused("invalid or expired session", ws)
+        _refused(network, "invalid or expired session", ws)
         await ws.close(CLOSE_POLICY)
         return
     await ws.accept()
