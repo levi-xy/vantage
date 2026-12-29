@@ -290,3 +290,44 @@ def test_check_flags_the_docker_gateway(admin: TestClient, monkeypatch: pytest.M
     )
     body = admin.get(f"{API}/check", headers={"X-Real-IP": PROXY}).json()
     assert body["proxy_is_gateway"] is True
+
+
+@pytest.mark.parametrize(
+    ("origin", "shown"),
+    [
+        ("https://example-user:example-password@testserver", "<malformed>"),
+        ("https://[::1", "<malformed>"),
+        ("https://testserver:99999", "<malformed>"),
+        ("https://testserver:abc", "<malformed>"),
+        ("https://", "<malformed>"),
+    ],
+)
+def test_malformed_origins_are_refused_and_never_shown_raw(
+    admin: TestClient, origin: str, shown: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    import app.api.ws as ws_module
+
+    ws_module._last_warned.clear()
+    cookie = "; ".join(f"{c.name}={c.value}" for c in admin.cookies.jar)
+    with pytest.raises(WebSocketDisconnect):
+        with admin.websocket_connect("/api/v1/ws", headers={"origin": origin, "cookie": cookie}):
+            pass
+    refusal = admin.get(f"{API}/check").json()["websocket"]
+    assert refusal["last_refusal_reason"] == "malformed Origin header"
+    assert refusal["origin_host"] == shown
+    assert "example-password" not in admin.get(f"{API}/check").text
+    assert "example-password" not in caplog.text and "example-user" not in caplog.text
+
+
+def test_host_header_userinfo_is_never_shown(admin: TestClient) -> None:
+    cookie = "; ".join(f"{c.name}={c.value}" for c in admin.cookies.jar)
+    headers = {
+        "origin": "https://elsewhere.example",
+        "host": "example-user:example-password@testserver",
+        "cookie": cookie,
+    }
+    with pytest.raises(WebSocketDisconnect):
+        with admin.websocket_connect("/api/v1/ws", headers=headers):
+            pass
+    body = admin.get(f"{API}/check").text
+    assert "example-password" not in body and "example-user" not in body

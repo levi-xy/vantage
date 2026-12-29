@@ -12,6 +12,7 @@ from app.models.alert import (
     EventSource,
     SystemKind,
 )
+from app.models.api_token import ApiToken
 from app.models.audit import ActorType, AuditLog
 from app.models.channel import Channel, ChannelType
 from app.models.dashboard import Dashboard
@@ -30,6 +31,7 @@ __all__ = [
     "AlertNotification",
     "AlertRule",
     "AlertState",
+    "ApiToken",
     "AuditLog",
     "Channel",
     "ChannelType",

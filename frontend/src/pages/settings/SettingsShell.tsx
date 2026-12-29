@@ -10,6 +10,7 @@ const SECTIONS = [
   { to: "/settings/prometheus", label: "Prometheus", admin: true },
   { to: "/settings/network", label: "Network", admin: true },
   { to: "/settings/users", label: "Users", admin: true },
+  { to: "/settings/api-access", label: "API Access", admin: true },
   { to: "/settings/audit", label: "Audit log", admin: true },
   { to: "/settings/channels", label: "Notification channels", admin: true },
   { to: "/settings/about", label: "About", admin: false },

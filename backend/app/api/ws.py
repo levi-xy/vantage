@@ -43,6 +43,39 @@ _WARN_EVERY_SECONDS = 60.0
 _last_warned: dict[str, float] = {}
 
 
+_MALFORMED = "<malformed>"
+
+
+def _origin_authority(origin: str) -> str | None:
+    """The Origin's ``host[:port]``, lower case; None when it can't be read safely.
+
+    A browser's Origin never carries ``user:password@``, so one that does is refused like
+    a malformed one, and its userinfo is never logged or shown.
+    """
+    try:
+        parts = urlsplit(origin)
+        _ = parts.port  # raises for a port that isn't a number in range
+    except ValueError:
+        return None
+    if "@" in parts.netloc or not parts.hostname:
+        return None
+    return parts.netloc.lower()
+
+
+def _shown_origin(ws: WebSocket) -> str:
+    """The Origin as logs and the network check may show it: host[:port], never userinfo."""
+    origin = ws.headers.get("origin") or ""
+    if not origin:
+        return ""
+    return (_origin_authority(origin) or _MALFORMED)[:255]
+
+
+def _shown_host(ws: WebSocket) -> str:
+    """The Host header as logs and the network check may show it (anything up to an ``@``
+    dropped, so it can't carry credentials either)."""
+    return (ws.headers.get("host") or "").rpartition("@")[2][:255]
+
+
 def _warn_refused(reason: str, ws: WebSocket) -> None:
     """One WARNING per reason per minute, so a reconnecting browser can't flood the log.
 
@@ -53,8 +86,7 @@ def _warn_refused(reason: str, ws: WebSocket) -> None:
     if last is not None and now - last < _WARN_EVERY_SECONDS:
         return
     _last_warned[reason] = now
-    origin = urlsplit(ws.headers.get("origin") or "").netloc[:255]
-    host = (ws.headers.get("host") or "")[:255]
+    origin, host = _shown_origin(ws), _shown_host(ws)
     log.warning(
         "WebSocket handshake refused: %s (Origin host %r, Host header %r). Behind a reverse "
         "proxy, pass the original Host header and WebSocket upgrades, and list the name in "
@@ -68,8 +100,7 @@ def _warn_refused(reason: str, ws: WebSocket) -> None:
 def _refused(network: NetworkState, reason: str, ws: WebSocket) -> None:
     """Log it (rate-limited) and keep it for Settings → Network's check."""
     _warn_refused(reason, ws)
-    origin = urlsplit(ws.headers.get("origin") or "").netloc
-    network.note_ws_refusal(reason, origin, ws.headers.get("host") or "")
+    network.note_ws_refusal(reason, _shown_origin(ws), _shown_host(ws))
 
 
 def _origin_listed(origin: str, public_hosts: tuple[str, ...]) -> bool:
@@ -105,7 +136,9 @@ def origin_refusal(ws: WebSocket, public_hosts: tuple[str, ...] = ()) -> str | N
         return "no Origin header"
     if not host:
         return "no Host header"
-    netloc = urlsplit(origin).netloc.lower()
+    netloc = _origin_authority(origin)
+    if netloc is None:
+        return "malformed Origin header"
     if netloc == host.lower():
         return None
     if public_hosts and _origin_listed(origin, public_hosts):
