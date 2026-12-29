@@ -216,7 +216,11 @@ The client address comes from one helper,
   repeated header, an entry that isn't an address, or nothing but listed proxies keeps
   the proxy's address. Ranges wider than /16 (IPv4) or /48 (IPv6) can't be saved: a
   client inside a listed range that reaches nginx directly could name its own address,
-  so list the proxy's exact address. With nothing listed, the header is never read.
+  so list the proxy's exact address. The proxy must append its own peer to the header;
+  one that passes the client's header on unchanged lets the client pick its address.
+  Never list an address that every client appears as, such as the Docker network's
+  gateway when Docker's userland proxy forwards the port. With nothing listed, the header
+  is never read.
 - **Bad values fall back.** A missing header, a header sent more than once, or a value
   that is not an IP address means the peer address is used.
 - **One spelling per client.** IPv4-mapped IPv6 (`::ffff:192.0.2.1`) is treated as

@@ -112,6 +112,8 @@ def put_network(body: NetworkIn, request: Request, auth: AdminDep, db: DbDep) ->
     with _save_lock:
         old = state.values.to_json()
         new = values.to_json()
+        if old == new:
+            return _view(state)  # nothing changed: no write, no audit entry
         row = db.get(Setting, SETTING_KEY)
         if row is None:
             db.add(Setting(key=SETTING_KEY, value=new))

@@ -158,6 +158,18 @@ def test_save_takes_effect_at_once_and_is_audited(admin: TestClient, engine: Eng
             },
         }
 
+    # Saving the same lists again writes nothing.
+    assert _save(admin, [PROXY], ["testserver", "vantage.example.internal"]) == 200
+    with make_session_factory(engine)() as db:
+        assert len(db.scalars(select(AuditLog).where(AuditLog.target_id == SETTING_KEY)).all()) == 1
+
+    # The live socket follows the saved list too: a rebound name is refused.
+    cookie = "; ".join(f"{c.name}={c.value}" for c in admin.cookies.jar)
+    rebound = {"host": "attacker.example", "origin": "https://attacker.example", "cookie": cookie}
+    with pytest.raises(WebSocketDisconnect):
+        with admin.websocket_connect("/api/v1/ws", headers=rebound):
+            pass
+
     # Clearing is always allowed and lets every host in again.
     assert _save(admin, [], []) == 200
     assert admin.get("/api/v1/setup/status", headers={"host": "other.example"}).status_code == 200

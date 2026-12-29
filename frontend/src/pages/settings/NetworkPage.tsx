@@ -80,7 +80,9 @@ function NetworkForm({ data }: { data: NetworkSettings }) {
           The address of the proxy in front of Vantage (Nginx Proxy Manager, Traefik, Caddy…), one
           per line. Vantage then reads each visitor&apos;s own address from it, so one
           visitor&apos;s failed logins don&apos;t lock out the others. List the proxy&apos;s exact
-          address; ranges wider than /16 are refused.
+          address; ranges wider than /16 are refused. The proxy must add its own entry to
+          X-Forwarded-For (the configs below do). Never list an address every visitor shows up
+          as, such as the Docker gateway.
         </p>
       </div>
       <div>
