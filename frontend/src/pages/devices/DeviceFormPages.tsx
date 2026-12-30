@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import type { Instance, IntegrationInfo } from "../../api";
+import type { Instance, IntegrationInfo, ScanFound } from "../../api";
 import { DeviceTypeIcon } from "../../cards/metrics/CardHeader";
 import { shownState, useScrapeStates } from "../../cards/metrics/scrapeStatus";
 import { EmptyState, PageHeader } from "../../components/PageHeader";
 import { alertError, buttonSecondary, input } from "../../components/styles";
 import { deviceHealth, TONE_CLASS } from "./deviceStatus";
 import { InstanceForm } from "./InstanceForm";
+import { NetworkScan } from "./NetworkScan";
 import { errorText, useInstance, useIntegrations } from "./queries";
 import { StateText } from "./StateText";
 import { matchesType, TYPE_HINTS } from "./typeHints";
@@ -119,33 +120,53 @@ function DeviceSummary({ instance, typeName }: { instance: Instance; typeName: s
   );
 }
 
-/** "Add device": pick a type, then fill the form generated from its schema. */
+/** "Add device": pick a type, then fill the form generated from its schema. A network
+ * scan can find the device first; its address then goes into the form. */
 export function AddDevicePage() {
   const integrations = useIntegrations();
   const [type, setType] = useState<IntegrationInfo | null>(null);
+  const [found, setFound] = useState<ScanFound | null>(null);
 
-  if (type) {
-    return (
-      <>
+  // The scan stays mounted (hidden, in the same place in the tree) while a found device
+  // is being added, so its results are still there after "Change type" or "Back to the
+  // scan".
+  return (
+    <>
+      {type ? (
         <PageHeader title={`Add ${type.name}`}>
           <button type="button" onClick={() => setType(null)} className={buttonSecondary}>
             Change type
           </button>
         </PageHeader>
-        <InstanceForm key={type.type_id} integration={type} />
-      </>
-    );
-  }
-  return (
-    <>
-      <PageHeader title="Add device">{backLink}</PageHeader>
-      {integrations.isPending ? (
+      ) : (
+        <PageHeader title="Add device">{backLink}</PageHeader>
+      )}
+      <div hidden={found !== null || type !== null}>
+        <NetworkScan onAdd={setFound} />
+      </div>
+      {type ? (
+        <InstanceForm
+          key={`${type.type_id} ${found?.address ?? ""}`}
+          integration={type}
+          found={found ?? undefined}
+        />
+      ) : integrations.isPending ? (
         <Loading />
       ) : integrations.isError ? (
         <LoadError error={integrations.error} />
       ) : (
         <>
-          <p className="mb-3 text-sm text-muted">What kind of device is it?</p>
+          {found ? (
+            <p className="mb-3 text-sm">
+              Adding <span className="font-mono">{found.address}</span>
+              {found.name && ` (${found.name})`}. What kind of device is it?{" "}
+              <button type="button" className="underline" onClick={() => setFound(null)}>
+                Back to the scan
+              </button>
+            </p>
+          ) : (
+            <p className="mb-3 text-sm text-muted">What kind of device is it?</p>
+          )}
           <TypePicker integrations={integrations.data} onPick={setType} />
         </>
       )}

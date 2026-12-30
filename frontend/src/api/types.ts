@@ -105,6 +105,25 @@ export interface NetworkSettingsUpdate {
   public_hosts: string[];
 }
 
+/** One address that answered a `POST /discovery/scan`. */
+export interface ScanFound {
+  address: string;
+  /** Reverse DNS name, or null. */
+  name: string | null;
+  rtt_ms: number;
+  /** Saved devices whose host is this address or name. */
+  instances: { id: string; name: string }[];
+}
+
+/** `POST /discovery/scan`: who answered a ping on an IPv4 range (/24 at most). */
+export interface ScanResult {
+  network: string;
+  scanned: number;
+  /** Addresses the network guard refused, never pinged. */
+  skipped: number;
+  found: ScanFound[];
+}
+
 /** `GET /settings/network/check`: what this request looked like when it arrived. */
 export interface NetworkCheck {
   host: string;

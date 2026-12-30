@@ -12,6 +12,7 @@ import type {
   AuditEntry,
   AuditQuery,
   NetworkCheck,
+  ScanResult,
   NetworkSettings,
   NetworkSettingsUpdate,
   PrometheusAuthUpdate,
@@ -266,6 +267,11 @@ export class ApiClient {
   /** Admin only: how this request arrived (Host, proxy, client address, last WebSocket refusal). */
   checkNetwork(): Promise<NetworkCheck> {
     return this.request("GET", "/settings/network/check");
+  }
+
+  /** Admin only: ping every address of an IPv4 range once (409 while another scan runs). */
+  scanNetwork(network: string): Promise<ScanResult> {
+    return this.request("POST", "/discovery/scan", { network });
   }
 
   /** Admin only: a `vector(1)` probe with the saved settings. */
