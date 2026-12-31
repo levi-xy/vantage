@@ -18,6 +18,7 @@ import { buttonSecondary } from "../../components/styles";
 import { alertError } from "../../components/styles";
 import { panel, row, toneText, useNow } from "../alerts/tone";
 import { deviceHealth, timeText } from "./deviceStatus";
+import { failureText } from "./failureText";
 import { errorText, useInstance } from "./queries";
 import { DeviceHistory } from "./history/DeviceHistory";
 import { StateText } from "./StateText";
@@ -98,7 +99,7 @@ function Header({ instance }: { instance: Instance }) {
             <dd
               className={`text-sm break-words ${health.problemTone ? toneText(health.problemTone === "crit" ? "crit" : "warn") : ""}`}
             >
-              {status.error ?? health.problem}
+              {failureText(status.error, status.reachable) ?? health.problem}
             </dd>
           </div>
         )}

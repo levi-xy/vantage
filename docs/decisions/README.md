@@ -26,3 +26,4 @@ Earlier approvals (the first contract decisions, the audit fields, the net_guard
 | [2026-11-30](2026-11-30.md) | Lite install: About fields, Prometheus paths through the HTTPS port, your own scrape config |
 | [2026-12-23](2026-12-23.md) | Scoped tokens and the read-only external API |
 | [2026-12-28](2026-12-28.md) | Settings → Network: upstream reverse proxies and public host names |
+| [2026-12-30](2026-12-30.md) | Reachability ping after a failed poll |

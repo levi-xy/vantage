@@ -12,7 +12,7 @@ from alembic.config import Config
 from sqlalchemy import Engine, MetaData
 from sqlalchemy.orm import Session
 
-from app.core import install
+from app.core import install, net_guard
 from app.core.crypto import SecretBox
 from app.core.db import make_engine, make_session_factory
 
@@ -104,6 +104,21 @@ def session(engine: Engine) -> Iterator[Session]:
 @pytest.fixture
 def secret_box() -> SecretBox:
     return SecretBox(TEST_MASTER_KEY)
+
+
+@pytest.fixture(autouse=True)
+def no_real_icmp(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests never ping real addresses: a failed poll pings the device's host (the
+    reachability check), and the fake devices' addresses are made up. ICMP is "not
+    permitted" unless a test installs a fake socket layer (``fake_icmp``). The guard's
+    own suite keeps the real opener for its loopback test."""
+    if request.module.__name__.endswith("test_net_guard"):
+        return
+
+    def refuse(_address: object) -> object:
+        raise PermissionError("tests send no real ICMP")
+
+    monkeypatch.setattr(net_guard, "open_icmp_socket", refuse)
 
 
 @pytest.fixture(autouse=True)

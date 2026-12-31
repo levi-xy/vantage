@@ -519,6 +519,7 @@ def test_status_comes_from_the_collector(admin: TestClient) -> None:
         "checked_at": None,
         "last_success_at": None,
         "error": None,
+        "reachable": None,
     }
     instance_id = uuid.UUID(data["id"])
     store = metrics_store(admin)
@@ -541,6 +542,7 @@ def test_status_comes_from_the_collector(admin: TestClient) -> None:
             "checked_at": "2026-01-02T03:05:05Z",
             "last_success_at": "2026-01-02T03:04:05Z",
             "error": "ConnectTimeout",
+            "reachable": None,
         }
     r = admin.patch(f"{API}/instances/{data['id']}", json={"tags": []})
     assert r.json()["status"]["state"] == "down"
@@ -563,6 +565,7 @@ def test_status_unknown_when_not_polled(admin: TestClient) -> None:
         "checked_at": None,
         "last_success_at": None,
         "error": None,
+        "reachable": None,
     }
     assert states["scrape-1"]["state"] == "unknown"
 

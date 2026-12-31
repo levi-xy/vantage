@@ -358,6 +358,8 @@ export interface InstanceStatus {
   last_success_at: string | null;
   /** Short and secret-free. */
   error: string | null;
+  /** After a failed poll: whether the host answered ping. Null when not checked. */
+  reachable?: boolean | null;
 }
 
 /** `GET /instances` and `GET /instances/{id}`. Never carries a secret value. */

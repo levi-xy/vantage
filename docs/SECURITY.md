@@ -638,6 +638,10 @@ Every outbound connection to a device or cloud API goes through the SSRF guard i
   non-root user with every capability dropped, `NET_RAW` included. The range covers
   the backend's fixed group (10001, `backend/Dockerfile`) and stays inside the group IDs
   an unprivileged LXC maps (0 to 65535), which refuses a wider range.
+- **Reachability check:** after a failed poll cycle, the collector pings the device's
+  first configured host through the same guard and ping client (at most 2 echo
+  requests, 4 s). A host the guard refuses is not pinged; nothing else is sent, and only
+  hosts an admin already configured are ever pinged.
 
 ### Known limitation: the Docker host's LAN address
 

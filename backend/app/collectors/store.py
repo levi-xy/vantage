@@ -44,8 +44,11 @@ POLL_DURATION = "vantage_poll_duration_seconds"
 LAST_SUCCESS = "vantage_poll_last_success_timestamp_seconds"
 DROPPED = "vantage_poll_dropped_samples"
 FAILED_CYCLES = "vantage_poll_consecutive_failed_cycles"
+REACHABLE = "vantage_instance_reachable"
 BUILD_INFO = "vantage_build_info"
-OWN_METRICS = frozenset({UP, POLL_DURATION, LAST_SUCCESS, DROPPED, FAILED_CYCLES, BUILD_INFO})
+OWN_METRICS = frozenset(
+    {UP, POLL_DURATION, LAST_SUCCESS, DROPPED, FAILED_CYCLES, REACHABLE, BUILD_INFO}
+)
 
 # Limits on what one poll may store, so one misbehaving integration can't exhaust memory.
 MAX_SAMPLES_PER_INSTANCE = 10_000
@@ -79,6 +82,8 @@ class InstanceStatus:
     last_success_at: datetime | None = None
     duration_seconds: float | None = None
     error: str | None = None
+    # After a failed cycle: did the device's host answer ping? None = not checked.
+    reachable: bool | None = None
 
 
 @dataclass
@@ -200,8 +205,10 @@ class MetricsStore:
         *,
         at: datetime,
         duration_seconds: float,
+        reachable: bool | None = None,
     ) -> None:
-        """Record one failed poll cycle.
+        """Record one failed poll cycle, with whether the host answered ping (None = not
+        checked).
 
         The old samples are dropped at once rather than served stale. The instance goes
         ``down`` only at the ``down_after_failed_cycles``-th failed cycle in a row; until
@@ -221,6 +228,7 @@ class MetricsStore:
             last_success_at=entry.status.last_success_at,
             duration_seconds=duration_seconds,
             error=error,
+            reachable=reachable,
         )
 
     def seed_last_success(self, seeded: Mapping[uuid.UUID, float]) -> int:
@@ -286,6 +294,12 @@ class MetricsStore:
         last_ok = Metric(LAST_SUCCESS, "Unix time of the instance's last successful poll.", "gauge")
         dropped = Metric(DROPPED, "Samples dropped from the last poll as invalid.", "gauge")
         failed = Metric(FAILED_CYCLES, "Failed poll cycles in a row (0 after a good one).", "gauge")
+        reachable = Metric(
+            REACHABLE,
+            "After a failed poll: 1 if the device's host answered ping, 0 if not. "
+            "Absent when the last poll succeeded or ping wasn't checked.",
+            "gauge",
+        )
         families: dict[str, Metric] = {}
         taken: dict[str, str] = {name: name for name in OWN_METRICS}  # series -> family
 
@@ -298,6 +312,8 @@ class MetricsStore:
             if status.state != "pending":
                 up.add_sample(UP, labels, 1.0 if status.state == "up" else 0.0)
             failed.add_sample(FAILED_CYCLES, labels, float(entry.failed_cycles))
+            if status.reachable is not None:
+                reachable.add_sample(REACHABLE, labels, 1.0 if status.reachable else 0.0)
             if status.duration_seconds is not None:
                 duration.add_sample(POLL_DURATION, labels, status.duration_seconds)
             if status.last_success_at is not None:
@@ -323,6 +339,7 @@ class MetricsStore:
         yield last_ok
         yield dropped
         yield failed
+        yield reachable
         yield from families.values()
 
 

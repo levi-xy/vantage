@@ -60,6 +60,7 @@ def test_pushes_reach_a_logged_in_user_and_pings_are_answered(client: TestClient
         "checked_at": None,
         "last_success_at": None,
         "error": "no answer from 192.0.2.10",
+        "reachable": None,
     }
 
 

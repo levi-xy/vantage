@@ -40,6 +40,7 @@ function backendFor(role: "admin" | "viewer", events: AlertEvent[] = []) {
               checked_at: null,
               last_success_at: null,
               error: "connection refused by 10.0.0.10",
+              reachable: true,
             },
           }),
         ),
@@ -62,7 +63,11 @@ describe("device detail page", () => {
       backendFor("admin", [event(1, INSTANCE_ID, "firing"), event(2, OTHER_ID, "firing")]),
     );
     expect(await screen.findByRole("heading", { level: 1, name: /nas-1/ })).toBeInTheDocument();
-    expect(screen.getByText("connection refused by 10.0.0.10")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "connection refused by 10.0.0.10 · the host answers ping, so it's the service that isn't responding",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText(/lab/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Edit" })).toHaveAttribute(
       "href",

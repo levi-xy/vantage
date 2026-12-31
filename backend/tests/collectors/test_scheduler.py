@@ -16,10 +16,12 @@ from app.collectors.hub import EventHub
 from app.collectors.scheduler import (
     MAX_FAILURE_TEXT,
     MAX_POLL_INTERVAL_SECONDS,
+    REACH_PACKETS,
     PollScheduler,
+    PollSpec,
     polls,
 )
-from app.collectors.store import MetricsStore, make_registry
+from app.collectors.store import InstanceStatus, MetricsStore, make_registry
 from app.core.crypto import SecretBox
 from app.core.db import make_session_factory, utcnow
 from app.core.net_guard import NetGuard, NetGuardError, NetPolicy, PingError
@@ -30,6 +32,8 @@ from app.integrations.registry import Registry
 from app.models import Instance
 from tests.conftest import TEST_MASTER_KEY
 from tests.integrations.fake import FakeConfig, FakeIntegration
+from tests.integrations.netfake import FakeIcmp
+from tests.integrations.netfake import fake_icmp as fake_icmp
 from tests.promfake import without_install_label
 
 TOKEN = "example-token-poll-3e9d1a"
@@ -666,6 +670,123 @@ async def test_status_change_and_refresh_hint_are_published(
     assert ("instance_status", str(bad)) in kinds
     assert ("refresh", str(bad)) not in kinds
     down = next(m for m in messages if m["instance_id"] == str(bad) and m["type"] != "refresh")
-    assert set(down["status"]) == {"state", "checked_at", "last_success_at", "error"}
+    assert set(down["status"]) == {"state", "checked_at", "last_success_at", "error", "reachable"}
     assert down["status"]["state"] == "down"
     assert TOKEN not in str(messages)
+
+
+# --- reachability check after a failed poll (maintainer-approved 2026-12-30) ---------
+
+
+async def _down(
+    scheduler: PollScheduler, store: MetricsStore, instance_id: uuid.UUID
+) -> InstanceStatus:
+    try:
+        await scheduler.sync()
+        await wait_for(lambda: getattr(store.status(instance_id), "state", "") == "down")
+    finally:
+        await scheduler.stop()
+    status = store.status(instance_id)
+    assert status is not None
+    return status
+
+
+@pytest.mark.parametrize(("answers", "reachable"), [(True, True), (False, False)])
+async def test_a_failed_poll_pings_the_host(
+    scheduler: PollScheduler,
+    factory: sessionmaker[Session],
+    box: SecretBox,
+    store: MetricsStore,
+    fake_icmp: FakeIcmp,
+    answers: bool,
+    reachable: bool,
+) -> None:
+    if answers:
+        fake_icmp.answer("10.0.0.10")
+    instance_id = add(factory, box, "raiser", "broken")
+    status = await _down(scheduler, store, instance_id)
+    assert status.reachable is reachable
+    assert set(fake_icmp.addresses) == {"10.0.0.10"}
+    assert len(fake_icmp.sent) <= REACH_PACKETS * len(fake_icmp.opened)
+    assert "vantage_instance_reachable{" in exposition(store)
+    assert (
+        f"}} {1.0 if reachable else 0.0}"
+        in exposition(store).split("vantage_instance_reachable{")[1].splitlines()[0]
+    )
+
+
+async def test_the_url_host_is_pinged_and_a_good_poll_clears_it(
+    store: MetricsStore, fake_icmp: FakeIcmp
+) -> None:
+    fake_icmp.answer("10.0.0.10")  # this file's resolver answers 10.0.0.10 for any name
+    instance_id = uuid.uuid4()
+    store.track(instance_id, {"vantage_instance_id": str(instance_id)})
+    spec = PollSpec(
+        instance_id=instance_id,
+        type_id="raiser",
+        name="x",
+        site=None,
+        updated_at=utcnow(),
+        config={"url": "https://node.example.internal:8006/api"},
+        secrets=None,
+    )
+    sched = PollScheduler(
+        session_factory=None,  # type: ignore[arg-type]
+        registry=REGISTRY,
+        secret_box=SecretBox(TEST_MASTER_KEY),
+        net_guard_factory=fake_guards,
+        store=store,
+    )
+    assert await sched._reachable(spec, Raiser) is True
+    assert fake_icmp.addresses == ["10.0.0.10"]
+    store.record_failure(instance_id, "x", at=utcnow(), duration_seconds=0, reachable=True)
+    store.record_success(instance_id, "raiser", [], at=utcnow(), duration_seconds=0)
+    status = store.status(instance_id)
+    assert status is not None and status.reachable is None
+    assert "vantage_instance_reachable{" not in exposition(store)
+
+
+@pytest.mark.parametrize(
+    ("type_id", "config"),
+    [
+        ("ping_check", {"host": "10.0.0.10"}),  # pings the host itself
+        ("raiser", {"port": 443}),  # no host
+        ("raiser", {"host": "169.254.169.254"}),  # refused by the guard
+    ],
+)
+async def test_reachability_is_not_checked(
+    store: MetricsStore, fake_icmp: FakeIcmp, type_id: str, config: dict[str, Any]
+) -> None:
+    fake_icmp.answer("10.0.0.10")
+    fake_icmp.answer("169.254.169.254")
+    spec = PollSpec(
+        instance_id=uuid.uuid4(),
+        type_id=type_id,
+        name="x",
+        site=None,
+        updated_at=utcnow(),
+        config=config,
+        secrets=None,
+    )
+    sched = PollScheduler(
+        session_factory=None,  # type: ignore[arg-type]
+        registry=REGISTRY,
+        secret_box=SecretBox(TEST_MASTER_KEY),
+        net_guard_factory=fake_guards,
+        store=store,
+    )
+    assert await sched._reachable(spec, Raiser) is None
+    assert fake_icmp.sent == []
+
+
+async def test_icmp_not_permitted_leaves_reachable_unknown(
+    scheduler: PollScheduler,
+    factory: sessionmaker[Session],
+    box: SecretBox,
+    store: MetricsStore,
+) -> None:
+    # The conftest refuses real ICMP, as a host without ping_group_range would.
+    instance_id = add(factory, box, "raiser", "broken")
+    status = await _down(scheduler, store, instance_id)
+    assert status.reachable is None
+    assert "vantage_instance_reachable{" not in exposition(store)
