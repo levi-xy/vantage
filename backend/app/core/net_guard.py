@@ -899,6 +899,11 @@ class PingError(Exception):
     """
 
 
+class IcmpUnavailableError(PingError):
+    """This process may not send ICMP at all (no ``ping_group_range`` permission): no
+    address can be pinged until the host is fixed."""
+
+
 class IcmpSocket(Protocol):
     """An ICMP datagram socket for one checked address."""
 
@@ -1129,7 +1134,7 @@ class GuardedPingClient:
         try:
             sock = factory(address)
         except PermissionError:
-            raise PingError(
+            raise IcmpUnavailableError(
                 "ICMP is not permitted for this process (check the net.ipv4.ping_group_range "
                 "sysctl)"
             ) from None
