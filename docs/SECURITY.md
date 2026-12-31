@@ -646,10 +646,12 @@ Every outbound connection to a device or cloud API goes through the SSRF guard i
   nothing else: no port probes, no SNMP with guessed communities. Results aren't
   stored; the audit entry holds the range and the number found, never the addresses.
   A sweep can trip a firewall's intrusion detection.
-- **Reachability check:** after a failed poll cycle, the collector pings the device's
-  first configured host through the same guard and ping client (at most 2 echo
-  requests, 4 s). A host the guard refuses is not pinged; nothing else is sent, and only
-  hosts an admin already configured are ever pinged.
+- **Reachability check:** after a failed poll cycle (or, for a scraped device, while
+  Prometheus' `up` for one of its targets is 0, read once a minute through the scoped
+  query client), the backend pings the device's first configured host through the same
+  guard and ping client (at most 2 echo requests, 4 s). A host the guard refuses is not
+  pinged; nothing else is sent, and only hosts an admin already configured are ever
+  pinged.
 
 ### Known limitation: the Docker host's LAN address
 

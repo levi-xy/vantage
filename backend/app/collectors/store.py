@@ -136,6 +136,9 @@ class MetricsStore:
         # last_success_at values read from Prometheus at startup, for instances not tracked
         # yet; applied (once) when the instance is tracked.
         self._seeded: dict[uuid.UUID, datetime] = {}
+        # Scraped devices with a failing target whose host was pinged (reachability.py):
+        # their standard labels and whether the host answered.
+        self._scrape_reach: dict[uuid.UUID, tuple[dict[str, str], bool]] = {}
 
     # --- writes -------------------------------------------------------------------------
 
@@ -256,6 +259,18 @@ class MetricsStore:
             taken += 1
         return taken
 
+    def set_scrape_reachability(
+        self, answers: Mapping[uuid.UUID, tuple[Mapping[str, str], bool]]
+    ) -> None:
+        """Replace the scraped devices' ping answers (``labels, reachable`` per device
+        with a failing target). A device left out has none."""
+        self._scrape_reach = {key: (dict(labels), ok) for key, (labels, ok) in answers.items()}
+
+    def scrape_reachable(self, instance_id: uuid.UUID) -> bool | None:
+        """A scraped device's ping answer, None when there is none."""
+        answer = self._scrape_reach.get(instance_id)
+        return answer[1] if answer is not None else None
+
     def remove(self, instance_id: uuid.UUID) -> None:
         self._entries.pop(instance_id, None)
 
@@ -338,6 +353,9 @@ class MetricsStore:
         yield duration
         yield last_ok
         yield dropped
+        for key, (labels, ok) in sorted(self._scrape_reach.items(), key=lambda i: str(i[0])):
+            if key not in self._entries:  # a device is polled or scraped, never both
+                reachable.add_sample(REACHABLE, labels, 1.0 if ok else 0.0)
         yield failed
         yield reachable
         yield from families.values()

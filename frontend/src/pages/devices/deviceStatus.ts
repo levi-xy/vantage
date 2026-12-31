@@ -44,7 +44,9 @@ export function deviceHealth(instance: Instance, shown: State): DeviceHealth {
     return {
       text: "DOWN",
       tone: "crit",
-      problem: error ?? (scraped ? "Prometheus can't scrape it" : null),
+      problem:
+        error ??
+        (scraped ? failureText("Prometheus can't scrape it", instance.status.reachable) : null),
       problemTone: "crit",
       rank: 0,
       scraped,
