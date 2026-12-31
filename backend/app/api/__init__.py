@@ -10,6 +10,7 @@ from app.api import (
     auth,
     channels,
     dashboards,
+    discovery,
     external,
     instances,
     integrations,
@@ -30,6 +31,7 @@ api_router.include_router(auth.router)
 api_router.include_router(audit.router)
 api_router.include_router(channels.router)
 api_router.include_router(dashboards.router)
+api_router.include_router(discovery.router)
 api_router.include_router(external.router)
 api_router.include_router(integrations.router)
 api_router.include_router(instances.router)
