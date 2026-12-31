@@ -2,7 +2,9 @@
 
 All notable changes, newest first. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version (0.2) may change behaviour, and its notes say how to upgrade.
 
-## Unreleased
+<a id="v0.3.0"></a>
+
+## Unreleased (0.3.0)
 
 - Administrators can create scoped read-only tokens in **Settings → API Access**. The [external API](docs/EXTERNAL-API.md) reports health, inventory, current metrics, open alerts and sites. Existing installations start with no tokens.
 - **Behaviour change:** Migration `0016` adds API token storage at startup. Take a backup before upgrading. The Vantage CLI excludes API tokens from backups and clears them on restore, so issue replacements after a restore. To roll back, use the previous version with the pre-upgrade backup.
@@ -10,6 +12,8 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 - **Add device** can now find devices for you: open **Find devices on a network**, enter a range such as `10.0.0.0/24` and press **Scan**. Vantage pings each address once and lists those that answer, with their DNS name and whether they are already a device; **Add** opens the form with the address filled in. Only ping is sent, at most 254 addresses per scan, and only when an admin presses Scan. Nothing to change on upgrade.
 - **Behaviour change:** When a device's check fails (SNMP, API, HTTP…), Vantage now pings the device and adds what it saw to the error: "host answers ping" or "host doesn't answer ping". The check's own error still says why it failed; the ping only tells you whether the device is reachable at all. The answer is also exported as `vantage_instance_reachable` for alert rules. The ping takes at most 4 seconds after a failed check, so a device whose check hung for its whole interval starts its next check up to 4 seconds late. When and how a device goes DOWN is unchanged, so existing alerts behave as before. Nothing to change on upgrade. Your firewalls may now see ping from the Vantage server to a device whose check fails, and on a host where the backend may not send ping, the note is simply left out.
 - **Behaviour change:** Devices that Prometheus scrapes (Linux host, SMART, cloudflared, pfSense) get the same ping note when a scrape fails: "Prometheus can't scrape it · host answers ping" or "· host doesn't answer ping", and `vantage_instance_reachable` for alert rules. Once a minute the backend asks Prometheus for `up` (one query) and pings only the devices with a failing target, so your firewalls may now see ping from the Vantage server to them. The note can lag a scrape by up to two minutes. Nothing to change on upgrade.
+- Frontend dependencies: @tanstack/react-query 5.109.0. Build and test tooling: vite 8.4.6, @vitejs/plugin-react 6.4.0, typescript-eslint 8.77 and minimatch 11.0.31 (GHSA-p9q2-3w37-w9wr, medium; used only by the build and lint tools, not part of the image's served files).
+- Upgrading: take a backup first (migration `0016`, see above), then pull both images and recreate the stack. No setting or compose change is needed; the new Network settings and the API tokens start empty, so Vantage behaves as before until you use them.
 
 <a id="v0.2.2"></a>
 
