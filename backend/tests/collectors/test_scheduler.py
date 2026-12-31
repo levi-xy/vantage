@@ -17,6 +17,7 @@ from app.collectors.reachability import REACH_PACKETS
 from app.collectors.scheduler import (
     MAX_FAILURE_TEXT,
     MAX_POLL_INTERVAL_SECONDS,
+    REACH_PACKETS,
     PollScheduler,
     PollSpec,
     polls,
