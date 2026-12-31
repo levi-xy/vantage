@@ -24,7 +24,14 @@ from app.collectors.scheduler import (
 from app.collectors.store import InstanceStatus, MetricsStore, make_registry
 from app.core.crypto import SecretBox
 from app.core.db import make_session_factory, utcnow
-from app.core.net_guard import NetGuard, NetGuardError, NetPolicy, PingError
+from app.core.net_guard import (
+    GuardedPingClient,
+    NetGuard,
+    NetGuardError,
+    NetPolicy,
+    PingError,
+    PingResult,
+)
 from app.integrations import instance_config as ic
 from app.integrations.base import InstanceContext, Integration, Sample
 from app.integrations.errors import PollFailure
@@ -790,3 +797,30 @@ async def test_icmp_not_permitted_leaves_reachable_unknown(
     status = await _down(scheduler, store, instance_id)
     assert status.reachable is None
     assert "vantage_instance_reachable{" not in exposition(store)
+
+
+async def test_no_packet_sent_is_unknown_not_unreachable(
+    store: MetricsStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Resolving the host used up the deadline: the client returns without sending.
+    async def nothing_sent(self: GuardedPingClient) -> PingResult:
+        return PingResult(address="10.0.0.10", sent=0, received=0, rtts=())
+
+    monkeypatch.setattr(GuardedPingClient, "ping", nothing_sent)
+    spec = PollSpec(
+        instance_id=uuid.uuid4(),
+        type_id="raiser",
+        name="x",
+        site=None,
+        updated_at=utcnow(),
+        config={"host": "slow.example.internal"},
+        secrets=None,
+    )
+    sched = PollScheduler(
+        session_factory=None,  # type: ignore[arg-type]
+        registry=REGISTRY,
+        secret_box=SecretBox(TEST_MASTER_KEY),
+        net_guard_factory=fake_guards,
+        store=store,
+    )
+    assert await sched._reachable(spec, Raiser) is None

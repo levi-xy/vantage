@@ -401,8 +401,9 @@ class PollScheduler:
 
     async def _reachable(self, spec: PollSpec, cls: type[Integration]) -> bool | None:
         """After a failed poll: does the device's host answer ping? ``None`` when it wasn't
-        checked (no host in the config, an integration that pings itself, or the guard or
-        ICMP refusing). Never raises (except on cancellation)."""
+        checked (no host in the config, an integration that pings itself, the guard or
+        ICMP refusing, or no packet sent because resolving the host used up the time).
+        Never raises (except on cancellation)."""
         if spec.type_id in REACH_SKIP_TYPES:
             return None
         try:
@@ -427,6 +428,8 @@ class PollScheduler:
         except Exception:  # last line of defence: the check only adds information
             log.debug("reachability check of instance %s failed", spec.instance_id, exc_info=True)
             return None
+        if result.sent == 0:
+            return None  # the deadline left no time for a packet: nothing was learned
         return result.received > 0
 
     def _failed(

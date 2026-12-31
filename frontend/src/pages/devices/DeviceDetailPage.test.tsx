@@ -64,9 +64,7 @@ describe("device detail page", () => {
     );
     expect(await screen.findByRole("heading", { level: 1, name: /nas-1/ })).toBeInTheDocument();
     expect(
-      screen.getByText(
-        "connection refused by 10.0.0.10 · the host answers ping, so it's the service that isn't responding",
-      ),
+      screen.getByText("connection refused by 10.0.0.10 · host answers ping"),
     ).toBeInTheDocument();
     expect(screen.getByText(/lab/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Edit" })).toHaveAttribute(

@@ -1,11 +1,9 @@
 import { failureText } from "./failureText";
 
 describe("failure text with the reachability check", () => {
-  it("narrows the problem down when the host was pinged", () => {
-    expect(failureText("SNMP timed out", true)).toBe(
-      "SNMP timed out · the host answers ping, so it's the service that isn't responding",
-    );
-    expect(failureText("SNMP timed out", false)).toContain("doesn't answer ping either");
+  it("adds what the ping observed, without a diagnosis", () => {
+    expect(failureText("SNMP timed out", true)).toBe("SNMP timed out · host answers ping");
+    expect(failureText("HTTP 503", false)).toBe("HTTP 503 · host doesn't answer ping");
   });
 
   it("leaves the text alone when ping wasn't checked", () => {
