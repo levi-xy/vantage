@@ -70,10 +70,12 @@ interface Props {
   integration: IntegrationInfo;
   /** The saved instance, when editing. */
   instance?: Instance;
+  /** A new device found by a network scan: its address goes into the host field. */
+  found?: { address: string; name: string | null };
 }
 
 /** Add or edit form for one instance, generated from the integration's config schema. */
-export function InstanceForm({ integration, instance }: Props) {
+export function InstanceForm({ integration, instance, found }: Props) {
   const editing = instance !== undefined;
   const api = useApiClient();
   const navigate = useNavigate();
@@ -81,14 +83,16 @@ export function InstanceForm({ integration, instance }: Props) {
   const fields = useMemo(() => configFields(integration.schema), [integration.schema]);
   const secretsSet = useMemo(() => instance?.secrets_set ?? {}, [instance]);
 
-  const [name, setName] = useState(instance?.name ?? "");
+  const [name, setName] = useState(instance?.name ?? found?.name?.slice(0, NAME_MAX) ?? "");
   const [site, setSite] = useState(instance?.site ?? "");
   const [tags, setTags] = useState(instance?.tags.join(", ") ?? "");
   const [enabled, setEnabled] = useState(instance?.enabled ?? true);
   // A new device gets the first unused colour from the backend; it can be changed here.
   const [color, setColor] = useState<string | null>(instance?.color ?? null);
   const isAdmin = useUser().role === "admin";
-  const [values, setValues] = useState(() => initialValues(fields, instance?.config));
+  const [values, setValues] = useState(() =>
+    initialValues(fields, instance?.config ?? (found ? { host: found.address } : undefined)),
+  );
   const [clearSecrets, setClearSecrets] = useState<ReadonlySet<string>>(new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);

@@ -100,6 +100,15 @@ Device addresses must be on a private network (10.x, 172.16–31.x, 192.168.x, 1
 
 Password and token fields are never shown again after saving. When you edit a device they say **set** or **not set**; leave them blank to keep the stored value.
 
+### How do I find devices I don't know the address of?
+
+On **Add device**, open **Don't know the address? Find devices on a network**, enter a network such as `10.0.0.0/24` and press **Scan**. Vantage sends one ping to each address (at most 254, a /24) and lists the ones that answered, with the DNS name if the address has one and the round-trip time. Devices already in Vantage say **Added as** with a link; the others have **Add**, which asks for the device type and opens its form with the address in **Host** (and the DNS name as **Name**). **Back to the scan** returns to the list.
+
+- Only answering ping is found: a device whose firewall drops ping won't be listed.
+- Addresses Vantage isn't allowed to reach (its own address, or outside the private ranges) are counted as skipped and never pinged.
+- Only one scan runs at a time. A sweep can show up in a firewall's intrusion detection.
+- "This server may not send ping" means the backend container lacks the ping permission; see [OPERATIONS.md](OPERATIONS.md).
+
 ### How do I test the connection?
 
 - In the add or edit form: **Test connection** tests what is in the form, before you save.

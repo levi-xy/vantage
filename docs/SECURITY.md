@@ -638,6 +638,14 @@ Every outbound connection to a device or cloud API goes through the SSRF guard i
   non-root user with every capability dropped, `NET_RAW` included. The range covers
   the backend's fixed group (10001, `backend/Dockerfile`) and stays inside the group IDs
   an unprivileged LXC maps (0 to 65535), which refuses a wider range.
+- **Network scan** (`POST /discovery/scan`, Add device): an admin can ping every
+  address of an IPv4 range once, at most a /24, by hand only. Each address goes through
+  the same guard and ping client, so refused addresses get no packet; at most 32 pings
+  run at once and the scan ends within 30 s; one scan at a time. Hosts that answer get
+  a reverse DNS lookup (through the system resolver, like any name resolution) and
+  nothing else: no port probes, no SNMP with guessed communities. Results aren't
+  stored; the audit entry holds the range and the number found, never the addresses.
+  A sweep can trip a firewall's intrusion detection.
 - **Reachability check:** after a failed poll cycle, the collector pings the device's
   first configured host through the same guard and ping client (at most 2 echo
   requests, 4 s). A host the guard refuses is not pinged; nothing else is sent, and only
