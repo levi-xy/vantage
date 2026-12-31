@@ -26,7 +26,8 @@ from app.api.auth import LOGIN_LIMITS, LOGIN_WINDOW_SECONDS
 from app.api.deps import SAFE_METHODS
 from app.collectors.endpoint import router as metrics_router
 from app.collectors.hub import EventHub
-from app.collectors.scheduler import PollScheduler
+from app.collectors.reachability import ScrapeReachability
+from app.collectors.scheduler import PollScheduler, polls
 from app.collectors.seed import seed_last_success
 from app.collectors.store import MetricsStore, make_registry
 from app.core import install, timezone
@@ -198,6 +199,15 @@ def create_app(
         store=app.state.metrics_store,
         hub=app.state.event_hub,
     )
+    # Scraped devices with a failing target: is their host answering ping?
+    app.state.scrape_reachability = ScrapeReachability(
+        session_factory=app.state.session_factory,
+        registry=app.state.registry,
+        net_guard_factory=app.state.net_guard_factory,
+        prometheus=app.state.prometheus,
+        store=app.state.metrics_store,
+        polls=polls,
+    )
     # Live traffic rates of the throughput card's ports, pushed on /ws while browsers are open.
     app.state.live_rates = LiveRates(
         session_factory=app.state.session_factory,
@@ -237,6 +247,7 @@ def create_app(
         delivery=app.state.delivery,
         evaluator=app.state.alert_evaluator,
         watchdog=app.state.alert_watchdog,
+        scrape_reachability=app.state.scrape_reachability,
     )
     app.state.workers = workers
 
@@ -309,7 +320,8 @@ def create_app(
 class _Workers:
     """The background work that pauses: everything that decrypts secrets (polling, live
     rates, delivery) in key_mismatch mode, and that plus alert evaluation (with its
-    watchdog, which would otherwise restart it) in maintenance mode."""
+    watchdog, which would otherwise restart it) and the scraped devices' reachability
+    check in maintenance mode."""
 
     def __init__(
         self,
@@ -319,12 +331,14 @@ class _Workers:
         delivery: DeliveryDispatcher,
         evaluator: AlertEvaluator,
         watchdog: Watchdog,
+        scrape_reachability: ScrapeReachability,
     ) -> None:
         self._poller = poller
         self._live_rates = live_rates
         self._delivery = delivery
         self._evaluator = evaluator
         self._watchdog = watchdog
+        self._scrape_reachability = scrape_reachability
         self.key_mismatch = False
         self.maintenance = False
         self._secret_users = False
@@ -339,6 +353,7 @@ class _Workers:
             if self._evaluating and not want_evaluating:
                 await self._watchdog.stop()
                 await self._evaluator.stop()
+                await self._scrape_reachability.stop()
                 self._evaluating = False
             if self._secret_users and not want_secret_users:
                 await self._poller.stop()
@@ -353,12 +368,14 @@ class _Workers:
             if want_evaluating and not self._evaluating:
                 self._evaluator.start()
                 self._watchdog.start()
+                self._scrape_reachability.start()
                 self._evaluating = True
 
     async def stop(self) -> None:
         async with self._lock:
             await self._watchdog.stop()
             await self._evaluator.stop()
+            await self._scrape_reachability.stop()
             await self._delivery.stop()
             await self._live_rates.stop()
             await self._poller.stop()

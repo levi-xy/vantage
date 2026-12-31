@@ -83,7 +83,7 @@ export function findProblems(
     const reason =
       i.status.state === "down"
         ? (failureText(i.status.error, i.status.reachable) ?? "not answering")
-        : "Prometheus can't scrape it";
+        : (failureText("Prometheus can't scrape it", i.status.reachable) ?? "");
     return {
       key: `instance:${i.id}`,
       tag: "DOWN",

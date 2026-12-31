@@ -235,13 +235,20 @@ def _stored_secrets(box: SecretBox, row: Instance) -> dict[str, str]:
 
 
 def _status(
-    row: Instance, cls: type[Integration] | None, polled: InstanceStatus | None
+    row: Instance,
+    cls: type[Integration] | None,
+    polled: InstanceStatus | None,
+    scrape_reachable: bool | None = None,
 ) -> StatusOut:
     """``unknown`` unless the collector polls this instance (enabled, and its integration
     polls). One it polls but hasn't picked up yet (it re-reads instances periodically)
     is ``pending``."""
-    if not row.enabled or cls is None or not polls(cls):
+    if not row.enabled or cls is None:
         return StatusOut(state="unknown")
+    if not polls(cls):
+        # Scraped: the state comes from Prometheus (the browser reads it); the ping
+        # answer for a failing target comes from the reachability check.
+        return StatusOut(state="unknown", reachable=scrape_reachable)
     if polled is None:
         return StatusOut(state="pending")
     return StatusOut(
@@ -254,7 +261,11 @@ def _status(
 
 
 def _out(
-    row: Instance, registry: RegistryDep, box: SecretBox, polled: InstanceStatus | None
+    row: Instance,
+    registry: RegistryDep,
+    box: SecretBox,
+    polled: InstanceStatus | None,
+    scrape_reachable: bool | None = None,
 ) -> InstanceOut:
     cls = registry.get(row.type_id)
     schema = cls.config_schema if cls is not None else None
@@ -277,7 +288,7 @@ def _out(
         color=row.color,
         config=ic.public_config(row.config, schema),
         secrets_set=secrets_set,
-        status=_status(row, cls, polled),
+        status=_status(row, cls, polled, scrape_reachable),
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -360,7 +371,10 @@ def list_instances(
 ) -> list[InstanceOut]:
     rows = db.scalars(select(Instance).order_by(Instance.name))
     statuses = store.statuses()
-    return [_out(row, registry, box, statuses.get(row.id)) for row in rows]
+    return [
+        _out(row, registry, box, statuses.get(row.id), store.scrape_reachable(row.id))
+        for row in rows
+    ]
 
 
 @router.post("/instances", status_code=status.HTTP_201_CREATED)
@@ -416,7 +430,7 @@ async def create_instance(
         schema=cls.config_schema,
     )
     db.commit()
-    return _out(row, registry, box, store.status(row.id))
+    return _out(row, registry, box, store.status(row.id), store.scrape_reachable(row.id))
 
 
 @router.post("/instances/test")
@@ -445,7 +459,7 @@ def get_instance(
     store: StoreDep,
 ) -> InstanceOut:
     row = _get_row(db, instance_id)
-    return _out(row, registry, box, store.status(row.id))
+    return _out(row, registry, box, store.status(row.id), store.scrape_reachable(row.id))
 
 
 @router.patch("/instances/{instance_id}")
@@ -517,7 +531,7 @@ async def update_instance(
         schema=cls.config_schema,
     )
     db.commit()
-    return _out(row, registry, box, store.status(row.id))
+    return _out(row, registry, box, store.status(row.id), store.scrape_reachable(row.id))
 
 
 @router.delete("/instances/{instance_id}", status_code=status.HTTP_204_NO_CONTENT)

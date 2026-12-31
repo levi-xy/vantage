@@ -36,10 +36,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.collectors.hub import EventHub, refresh_message, status_message
+from app.collectors.reachability import ping_host
 from app.collectors.store import InstanceStatus, MetricsStore, standard_labels
 from app.core.crypto import DecryptionError, SecretBox
 from app.core.db import utcnow
-from app.core.net_guard import PING_INTERVAL, GuardedPingClient, NetGuardError, PingError
+from app.core.net_guard import NetGuardError, PingError
 from app.integrations import instance_config as ic
 from app.integrations.base import InstanceContext, Integration, Sample
 from app.integrations.errors import PollFailure
@@ -59,15 +60,6 @@ RETRY_DELAY_SECONDS = 10.0
 RETRY_MIN_REMAINING_SECONDS = 20.0
 # ...and the retry is cut off this long before the next cycle starts.
 RETRY_CUTOFF_SECONDS = 1.0
-# Reachability check after a failed cycle (maintainer-approved 2026-12-30): this many
-# echo requests to the device's host, each waiting this long for its reply, the whole
-# check cut off after REACH_TOTAL_SECONDS. It runs even when the attempt used the whole
-# cycle (a hung device is when it matters most); the next cycle then starts that much late.
-REACH_PACKETS = 2
-REACH_REPLY_TIMEOUT = 1.0
-REACH_TOTAL_SECONDS = 4.0
-# Integrations that ping the host themselves: a second ping would say nothing new.
-REACH_SKIP_TYPES = frozenset({"ping_check"})
 # How often the instance list is re-read to pick up added, edited or removed instances.
 REFRESH_SECONDS = 30.0
 
@@ -400,37 +392,9 @@ class PollScheduler:
         return _Attempt(duration=self._clock() - started, samples=samples, secrets=secrets)
 
     async def _reachable(self, spec: PollSpec, cls: type[Integration]) -> bool | None:
-        """After a failed poll: does the device's host answer ping? ``None`` when it wasn't
-        checked (no host in the config, an integration that pings itself, the guard or
-        ICMP refusing, or no packet sent because resolving the host used up the time).
-        Never raises (except on cancellation)."""
-        if spec.type_id in REACH_SKIP_TYPES:
-            return None
-        try:
-            hosts = ic.configured_hosts(spec.config)
-        except ic.HostCheckError:
-            return None
-        if not hosts:
-            return None
-        _, host, _, _ = hosts[0]
-        try:
-            client = GuardedPingClient(
-                self._guards(cls),
-                host,
-                count=REACH_PACKETS,
-                interval=PING_INTERVAL,
-                reply_timeout=REACH_REPLY_TIMEOUT,
-                total_timeout=REACH_TOTAL_SECONDS,
-            )
-            result = await client.ping()
-        except (NetGuardError, PingError):
-            return None
-        except Exception:  # last line of defence: the check only adds information
-            log.debug("reachability check of instance %s failed", spec.instance_id, exc_info=True)
-            return None
-        if result.sent == 0:
-            return None  # the deadline left no time for a packet: nothing was learned
-        return result.received > 0
+        """After a failed poll: does the device's host answer ping? See
+        :func:`app.collectors.reachability.ping_host`."""
+        return await ping_host(self._guards, cls, spec.type_id, spec.config)
 
     def _failed(
         self, spec: PollSpec, error: str, duration: float, reachable: bool | None = None
