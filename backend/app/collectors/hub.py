@@ -44,6 +44,7 @@ def status_message(instance_id: uuid.UUID, status: InstanceStatus) -> Message:
                 status.last_success_at.isoformat() if status.last_success_at else None
             ),
             "error": status.error,
+            "reachable": status.reachable,
         },
     }
 

@@ -123,6 +123,8 @@ class StatusOut(BaseModel):
     last_success_at: datetime | None = None
     # The collector's short, secret-free description of the last failure.
     error: str | None = None
+    # After a failed poll: whether the host answered ping (null = not checked).
+    reachable: bool | None = None
 
 
 class InstanceOut(BaseModel):
@@ -247,6 +249,7 @@ def _status(
         checked_at=polled.checked_at,
         last_success_at=polled.last_success_at,
         error=polled.error,
+        reachable=polled.reachable,
     )
 
 

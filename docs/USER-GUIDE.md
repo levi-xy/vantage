@@ -154,6 +154,8 @@ Press **Disable** next to it on the Devices page, or untick **Enabled** in its e
 
 A device that failed a check but isn't down yet stays UP with its error in amber in the **Last error** column. Sites with a down or failing device are listed first, and the header counts them ("3 devices · 1 down · 1 failing").
 
+When a check fails, Vantage also pings the device and adds what it saw to the error: **host answers ping** or **host doesn't answer ping**. It is an observation, not a diagnosis: a host that answers ping is on and reachable, but the check's own error (a timeout, HTTP 503, wrong credentials) says why the check failed. A host that doesn't answer may be off, cut off, or simply drop ping. Ping checks don't get this note, and it is left out when Vantage may not send ping or couldn't send a packet in time. For alert rules, the same answer is the metric `vantage_instance_reachable` (1 or 0, only while the check fails), for example `vantage_instance_up == 0 and on(vantage_instance_id) vantage_instance_reachable == 1` for "down while the host answers ping".
+
 Devices that Prometheus scrapes directly (Linux hosts, pfSense, SMART, cloudflared) take their state from Prometheus' scrape; their **Last success** says "scraped by Prometheus".
 
 ### Where do I see everything about one device?

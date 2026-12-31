@@ -3,6 +3,7 @@
 import type { AlertEvent, Instance } from "../api";
 import { NO_DATA_REASONS } from "../pages/alerts/noDataReasons";
 import { formatClockOrDay } from "../app/time";
+import { failureText } from "../pages/devices/failureText";
 
 type State = Instance["status"]["state"];
 
@@ -81,7 +82,7 @@ export function findProblems(
     const extra = folded.get(i.id);
     const reason =
       i.status.state === "down"
-        ? (i.status.error ?? "not answering")
+        ? (failureText(i.status.error, i.status.reachable) ?? "not answering")
         : "Prometheus can't scrape it";
     return {
       key: `instance:${i.id}`,

@@ -5,6 +5,7 @@
 import type { Instance, InstanceStatus } from "../../api";
 import { ageText, clockTime } from "../../cards/problems";
 import { formatDateTime } from "../../app/time";
+import { failureText } from "./failureText";
 
 type State = InstanceStatus["state"];
 
@@ -28,7 +29,7 @@ export interface DeviceHealth {
 /** `shown` is `shownState(instance, scrape)`: the backend's state or Prometheus' scrape state. */
 export function deviceHealth(instance: Instance, shown: State): DeviceHealth {
   const scraped = instance.enabled && instance.status.state === "unknown";
-  const error = instance.status.error;
+  const error = failureText(instance.status.error, instance.status.reachable);
   if (!instance.enabled) {
     return {
       text: "DISABLED",

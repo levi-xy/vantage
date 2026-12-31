@@ -14,6 +14,7 @@ import { shownState, useScrapeStates } from "./scrapeStatus";
 import { formatAsOf } from "./freshness";
 import type { Freshness } from "./freshness";
 import { formatDuration } from "./format";
+import { failureText } from "../../pages/devices/failureText";
 
 type Icon =
   "shield" | "router" | "switch" | "pulse" | "globe" | "server" | "disk" | "cloud" | "play";
@@ -189,7 +190,8 @@ export function CardHeader({
       : !bad && uptimeSeconds !== undefined && Number.isFinite(uptimeSeconds)
         ? `up ${formatDuration(uptimeSeconds)}`
         : undefined;
-  const error = instance?.status.error ?? undefined;
+  const error =
+    failureText(instance?.status.error ?? null, instance?.status.reachable) ?? undefined;
   const stateText = (
     <span
       data-state={state}

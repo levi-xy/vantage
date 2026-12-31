@@ -333,7 +333,7 @@ return [
 ]
 ```
 
-The collector also emits, per polled instance, `vantage_instance_up`, `vantage_poll_duration_seconds`, `vantage_poll_last_success_timestamp_seconds`, `vantage_poll_dropped_samples` and `vantage_poll_consecutive_failed_cycles`; you do not.
+The collector also emits, per polled instance, `vantage_instance_up`, `vantage_poll_duration_seconds`, `vantage_poll_last_success_timestamp_seconds`, `vantage_poll_dropped_samples`, `vantage_poll_consecutive_failed_cycles` and, while a poll fails, `vantage_instance_reachable` (whether the host answered ping); you do not.
 
 ---
 

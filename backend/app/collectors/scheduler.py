@@ -9,8 +9,10 @@ Poll cycles (P0-7): every interval starts one cycle on a fixed schedule. A cycle
 one attempt (one ``poll()`` call, cut off after ``min(interval, 60 s)``) and, after a
 fast failure, at most one retry 10 s later, cut off 1 s before the next cycle. There is
 no retry after a whole-attempt timeout, a ``net_guard`` refusal or an unreadable stored
-config, nor when less than 20 s remain before the next cycle. The store counts failed
-cycles: the instance goes ``down`` only after N of them in a row.
+config, nor when less than 20 s remain before the next cycle. A failed cycle ends with a
+reachability check: two pings to the device's host (at most 4 s), whose answer goes into
+the status as ``reachable``. The store counts failed cycles: the instance goes ``down``
+only after N of them in a row.
 
 Isolation: a poll that raises, hangs or returns garbage affects only its own instance;
 every other task keeps running. Error descriptions stored in the status and
@@ -37,7 +39,7 @@ from app.collectors.hub import EventHub, refresh_message, status_message
 from app.collectors.store import InstanceStatus, MetricsStore, standard_labels
 from app.core.crypto import DecryptionError, SecretBox
 from app.core.db import utcnow
-from app.core.net_guard import NetGuardError, PingError
+from app.core.net_guard import PING_INTERVAL, GuardedPingClient, NetGuardError, PingError
 from app.integrations import instance_config as ic
 from app.integrations.base import InstanceContext, Integration, Sample
 from app.integrations.errors import PollFailure
@@ -57,6 +59,15 @@ RETRY_DELAY_SECONDS = 10.0
 RETRY_MIN_REMAINING_SECONDS = 20.0
 # ...and the retry is cut off this long before the next cycle starts.
 RETRY_CUTOFF_SECONDS = 1.0
+# Reachability check after a failed cycle (maintainer-approved 2026-12-30): this many
+# echo requests to the device's host, each waiting this long for its reply, the whole
+# check cut off after REACH_TOTAL_SECONDS. It runs even when the attempt used the whole
+# cycle (a hung device is when it matters most); the next cycle then starts that much late.
+REACH_PACKETS = 2
+REACH_REPLY_TIMEOUT = 1.0
+REACH_TOTAL_SECONDS = 4.0
+# Integrations that ping the host themselves: a second ping would say nothing new.
+REACH_SKIP_TYPES = frozenset({"ping_check"})
 # How often the instance list is re-read to pick up added, edited or removed instances.
 REFRESH_SECONDS = 30.0
 
@@ -337,7 +348,8 @@ class PollScheduler:
             if limit > 0:
                 attempt = await self._attempt(spec, integration, limit)
         if attempt.error is not None or attempt.samples is None:
-            self._failed(spec, attempt.error or "poll failed", attempt.duration)
+            reachable = await self._reachable(spec, type(integration))
+            self._failed(spec, attempt.error or "poll failed", attempt.duration, reachable)
             return
         was = self._store.status(spec.instance_id)
         try:
@@ -387,10 +399,47 @@ class PollScheduler:
             )
         return _Attempt(duration=self._clock() - started, samples=samples, secrets=secrets)
 
-    def _failed(self, spec: PollSpec, error: str, duration: float) -> None:
+    async def _reachable(self, spec: PollSpec, cls: type[Integration]) -> bool | None:
+        """After a failed poll: does the device's host answer ping? ``None`` when it wasn't
+        checked (no host in the config, an integration that pings itself, the guard or
+        ICMP refusing, or no packet sent because resolving the host used up the time).
+        Never raises (except on cancellation)."""
+        if spec.type_id in REACH_SKIP_TYPES:
+            return None
+        try:
+            hosts = ic.configured_hosts(spec.config)
+        except ic.HostCheckError:
+            return None
+        if not hosts:
+            return None
+        _, host, _, _ = hosts[0]
+        try:
+            client = GuardedPingClient(
+                self._guards(cls),
+                host,
+                count=REACH_PACKETS,
+                interval=PING_INTERVAL,
+                reply_timeout=REACH_REPLY_TIMEOUT,
+                total_timeout=REACH_TOTAL_SECONDS,
+            )
+            result = await client.ping()
+        except (NetGuardError, PingError):
+            return None
+        except Exception:  # last line of defence: the check only adds information
+            log.debug("reachability check of instance %s failed", spec.instance_id, exc_info=True)
+            return None
+        if result.sent == 0:
+            return None  # the deadline left no time for a packet: nothing was learned
+        return result.received > 0
+
+    def _failed(
+        self, spec: PollSpec, error: str, duration: float, reachable: bool | None = None
+    ) -> None:
         """Record a failed cycle (the store decides when that makes the instance down)."""
         was = self._store.status(spec.instance_id)
-        self._store.record_failure(spec.instance_id, error, at=utcnow(), duration_seconds=duration)
+        self._store.record_failure(
+            spec.instance_id, error, at=utcnow(), duration_seconds=duration, reachable=reachable
+        )
         now = self._store.status(spec.instance_id)
         if was is None or was.state != "down" or was.error != error:
             log.warning(
@@ -409,7 +458,10 @@ class PollScheduler:
         if self._hub is None:
             return
         now = self._store.status(spec.instance_id)
-        if now is not None and (was is None or (was.state, was.error) != (now.state, now.error)):
+        if now is not None and (
+            was is None
+            or (was.state, was.error, was.reachable) != (now.state, now.error, now.reachable)
+        ):
             self._hub.publish(status_message(spec.instance_id, now))
         if refresh:
             self._hub.publish(refresh_message(spec.instance_id))
